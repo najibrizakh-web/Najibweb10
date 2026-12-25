@@ -1,0 +1,154 @@
+@import "tailwindcss";
+
+@theme {
+  --color-primary: #ffffff;
+  --color-accent: #0df2df;
+  --color-background-dark: #000511;
+  --color-ios-purple: #1a0033;
+  --color-ios-pink: #0044ff;
+  --color-ios-blue: #0055ff;
+  --color-ios-cyan: #00e5ff;
+  --color-google-blue: #1a73e8;
+  --color-samsung-blue: #074c9e;
+
+  --font-display: "Manrope", sans-serif;
+  --font-logo: "Montserrat", sans-serif;
+  --font-serif: "Playfair Display", serif;
+
+  --radius: 1rem;
+  --radius-lg: 2rem;
+  --radius-xl: 3rem;
+  --radius-full: 9999px;
+}
+
+:root {
+  --blur-strength: 60px;
+  --glass-opacity: 0.05;
+  --glass-border: 0.08;
+}
+
+body {
+  overflow-x: hidden;
+  -webkit-font-smoothing: antialiased;
+}
+
+.liquid-glass {
+  background: rgba(255, 255, 255, var(--glass-opacity));
+  backdrop-filter: blur(var(--blur-strength)) saturate(160%) brightness(1.05);
+  -webkit-backdrop-filter: blur(var(--blur-strength)) saturate(160%) brightness(1.05);
+  border: 1px solid rgba(255, 255, 255, var(--glass-border));
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.3);
+}
+
+.bg-mesh {
+  background-color: #000511;
+  position: relative;
+  min-height: 100vh;
+  background-image:
+    radial-gradient(at 0% 0%, #001a4d 0px, transparent 40%),
+    radial-gradient(at 100% 0%, #0033cc 0px, transparent 50%),
+    radial-gradient(at 100% 100%, #00081a 0px, transparent 40%),
+    radial-gradient(at 0% 100%, #0066ff 0px, transparent 40%),
+    radial-gradient(at 50% 50%, #001133aa 0px, transparent 60%);
+  background-size: 100% 100%;
+  background-attachment: fixed;
+}
+
+.glass-footer {
+  background: rgba(255, 255, 255, calc(var(--glass-opacity) * 1.2));
+  backdrop-filter: blur(var(--blur-strength)) saturate(180%);
+  -webkit-backdrop-filter: blur(var(--blur-strength)) saturate(180%);
+  border-top: 1px solid rgba(255, 255, 255, var(--glass-border));
+}
+
+::-webkit-scrollbar {
+  width: 0px;
+}
+
+.text-glow {
+  text-shadow: 0 0 20px rgba(0, 153, 255, 0.4);
+}
+
+.ios-transition {
+  transition: all 0.5s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes fade-in-up {
+  from {
+    opacity: 0;
+    transform: translateY(15px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-entry {
+  animation: fade-in-up 0.6s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  opacity: 0;
+}
+
+.samsung-logo {
+  font-family: 'Montserrat', sans-serif;
+  font-weight: 900;
+  text-transform: uppercase;
+  letter-spacing: -0.04em;
+  display: inline-flex;
+  align-items: baseline;
+  color: #1a73e8;
+}
+
+.samsung-a {
+  position: relative;
+  display: inline-block;
+  color: inherit;
+}
+
+.samsung-a::after {
+  content: "Λ";
+  font-family: inherit;
+  font-weight: 900;
+  position: relative;
+  top: -0.02em;
+}
+
+.samsung-a span {
+  display: none;
+}
+
+.sticky-header {
+  background: rgba(0, 5, 17, 0.6);
+  backdrop-filter: blur(25px) saturate(180%);
+  -webkit-backdrop-filter: blur(25px) saturate(180%);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  z-index: 100;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Fade mask for scrollable areas */
+.fade-mask {
+  mask-image: linear-gradient(to right, transparent, black 15%, black 85%, transparent);
+  -webkit-mask-image: linear-gradient(to right, transparent, black 15%, black 85%, transparent);
+}
+
+@keyframes shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.animate-shimmer {
+  animation: shimmer 2.4s infinite ease-in-out;
+}
