@@ -1,6 +1,15 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useCallback } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { APPS } from './constants';
 import { Category, AppItem } from './types';
+import { auth, googleProvider, OWNER_EMAIL } from './lib/firebase';
+import {
+  checkMigrationStatus,
+  createAppInFirestore,
+  deleteAppFromFirestore,
+  fetchAppsFromFirestore,
+  migrateAppsToFirestore,
+} from './lib/appsRepository';
 import Navbar from './components/Navbar';
 import AppCard from './components/AppCard';
 import AdBanner from './components/AdBanner';
@@ -10,48 +19,118 @@ import Header from './components/Header';
 import RecordAppPage from './components/RecordAppPage';
 
 const APPS_PER_PAGE = 8;
-const TOKEN_STORAGE_KEY = 'najib_admin_token';
+
+function extractFriendlyError(err: unknown, fallback: string): string {
+  if (!(err instanceof Error)) return fallback;
+  try {
+    const parsed = JSON.parse(err.message);
+    if (parsed && typeof parsed.error === 'string') {
+      if (parsed.error.includes('Missing or insufficient permissions')) {
+        return 'Cloud write denied. Click "Verify Cloud" and sign in with your owner Google account.';
+      }
+      return parsed.error;
+    }
+  } catch {
+    // Plain error message
+  }
+  return err.message || fallback;
+}
 
 function App() {
   const [apps, setApps] = useState<AppItem[]>(APPS);
+  const [firestoreHasApps, setFirestoreHasApps] = useState(false);
+  const [migrationCompleted, setMigrationCompleted] = useState(false);
   const [activeCategory, setActiveCategory] = useState<Category>('All');
   const [transparencyMode, setTransparencyMode] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedApp, setSelectedApp] = useState<AppItem | null>(null);
   const [isRecordAppOpen, setIsRecordAppOpen] = useState(false);
-  const [adminToken, setAdminToken] = useState<string | null>(() => {
-    try {
-      return sessionStorage.getItem(TOKEN_STORAGE_KEY);
-    } catch {
-      return null;
-    }
-  });
+  // Keep Express admin Bearer token strictly in React memory (never localStorage/sessionStorage)
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+  // Firebase Google owner verification state (required for Firestore security rules writes)
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [cloudAuthBusy, setCloudAuthBusy] = useState(false);
+  const [r2Configured, setR2Configured] = useState<boolean | null>(null);
 
-  // Load shared apps list from backend
+  const isCloudOwner = Boolean(
+    cloudUser && cloudUser.emailVerified && cloudUser.email === OWNER_EMAIL
+  );
+
+  // Track Firebase owner authentication state
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setCloudUser(user);
+    });
+    return unsubscribe;
+  }, []);
+
+  // Check backend health for R2 availability (no secrets returned)
   useEffect(() => {
     let active = true;
-    fetch('/api/apps')
-      .then((res) => {
-        const contentType = res.headers.get('content-type') || '';
-        if (res.ok && contentType.includes('application/json')) {
-          return res.json();
-        }
-        return null;
-      })
+    fetch('/api/health')
+      .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (active && data && Array.isArray(data.apps)) {
-          setApps(data.apps);
+        if (active && data && data.storage) {
+          setR2Configured(Boolean(data.storage.r2Configured));
         }
       })
       .catch(() => {
-        // Fall back to default apps if server is unreachable
+        if (active) setR2Configured(false);
       });
     return () => {
       active = false;
     };
   }, []);
 
-  // Verify existing admin session token if present
+  // Check one-time migration sentinel once owner is verified
+  useEffect(() => {
+    if (!isCloudOwner) return;
+    let active = true;
+    checkMigrationStatus().then((status) => {
+      if (active) {
+        setMigrationCompleted(status.completed);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [isCloudOwner]);
+
+  const loadCatalog = useCallback(async () => {
+    try {
+      const cloudApps = await fetchAppsFromFirestore();
+      if (cloudApps.length > 0) {
+        setApps(cloudApps);
+        setFirestoreHasApps(true);
+        return;
+      }
+      setFirestoreHasApps(false);
+    } catch {
+      setFirestoreHasApps(false);
+    }
+
+    // Storefront fallback while Firestore is still empty before one-time migration
+    try {
+      const res = await fetch('/api/apps');
+      const contentType = res.headers.get('content-type') || '';
+      if (res.ok && contentType.includes('application/json')) {
+        const data = await res.json();
+        if (Array.isArray(data.apps) && data.apps.length > 0) {
+          setApps(data.apps);
+          return;
+        }
+      }
+    } catch {
+      // Keep bundled APPS
+    }
+    setApps(APPS);
+  }, []);
+
+  useEffect(() => {
+    void loadCatalog();
+  }, [loadCatalog]);
+
+  // Verify active in-memory admin session if present
   useEffect(() => {
     if (!adminToken) return;
     let active = true;
@@ -61,15 +140,10 @@ function App() {
       .then((res) => {
         if (active && !res.ok) {
           setAdminToken(null);
-          try {
-            sessionStorage.removeItem(TOKEN_STORAGE_KEY);
-          } catch {
-            // ignore
-          }
         }
       })
       .catch(() => {
-        // ignore network hiccup
+        // ignore transient network error
       });
     return () => {
       active = false;
@@ -77,13 +151,13 @@ function App() {
   }, [adminToken]);
 
   const filteredApps = useMemo(() => {
-    return apps.filter(app => {
+    return apps.filter((app) => {
       return activeCategory === 'All' || app.category === activeCategory;
     });
   }, [apps, activeCategory]);
 
   const totalPages = Math.ceil(filteredApps.length / APPS_PER_PAGE);
-  
+
   const displayedApps = useMemo(() => {
     const startIndex = (currentPage - 1) * APPS_PER_PAGE;
     return filteredApps.slice(startIndex, startIndex + APPS_PER_PAGE);
@@ -125,7 +199,7 @@ function App() {
 
   const handleToggleRecordApp = () => {
     setSelectedApp(null);
-    setIsRecordAppOpen(prev => !prev);
+    setIsRecordAppOpen((prev) => !prev);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -137,50 +211,60 @@ function App() {
 
   const handleLoginSuccess = (token: string) => {
     setAdminToken(token);
-    try {
-      sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
-    } catch {
-      // ignore
-    }
   };
 
   const handleLogout = () => {
     setAdminToken(null);
+  };
+
+  const handleVerifyCloudOwner = async (): Promise<{ ok: boolean; error?: string }> => {
+    setCloudAuthBusy(true);
     try {
-      sessionStorage.removeItem(TOKEN_STORAGE_KEY);
-    } catch {
-      // ignore
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (!cred.user.emailVerified || cred.user.email !== OWNER_EMAIL) {
+        await signOut(auth);
+        return {
+          ok: false,
+          error: `Please sign in with the verified owner account (${OWNER_EMAIL}).`,
+        };
+      }
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: extractFriendlyError(err, 'Google verification was cancelled or failed.'),
+      };
+    } finally {
+      setCloudAuthBusy(false);
     }
+  };
+
+  const handleSignOutCloud = async () => {
+    await signOut(auth).catch(() => undefined);
   };
 
   const handleAddApp = async (newApp: Omit<AppItem, 'id'>): Promise<{ ok: boolean; error?: string }> => {
     if (!adminToken) return { ok: false, error: 'Authentication required' };
+    if (!isCloudOwner) {
+      return {
+        ok: false,
+        error: 'Click "Verify Cloud" above to authenticate your owner Google account before publishing to Firestore.',
+      };
+    }
     try {
-      const res = await fetch('/api/apps', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${adminToken}`,
-        },
-        body: JSON.stringify(newApp),
-      });
-      const data = await res.json();
-      if (res.status === 401) {
-        handleLogout();
-        return { ok: false, error: 'Session expired. Please sign in again.' };
-      }
-      if (!res.ok || !Array.isArray(data.apps)) {
-        return { ok: false, error: data.error || 'Failed to publish app' };
-      }
-      setApps(data.apps);
+      const created = await createAppInFirestore(newApp);
+      setApps((prev) => (firestoreHasApps ? [created, ...prev] : [created, ...prev]));
+      setFirestoreHasApps(true);
       setCurrentPage(1);
       return { ok: true };
-    } catch {
-      return { ok: false, error: 'Network error while publishing app' };
+    } catch (err) {
+      return { ok: false, error: extractFriendlyError(err, 'Failed to publish app to Firestore.') };
     }
   };
 
-  const handleUploadIcon = async (dataUrl: string): Promise<{ ok: boolean; url?: string; error?: string }> => {
+  const handleUploadIcon = async (
+    dataUrl: string
+  ): Promise<{ ok: boolean; url?: string; key?: string; error?: string }> => {
     if (!adminToken) return { ok: false, error: 'Authentication required' };
     try {
       const res = await fetch('/api/upload-icon', {
@@ -199,41 +283,368 @@ function App() {
       if (!res.ok || !data.url) {
         return { ok: false, error: data.error || 'Failed to upload icon image' };
       }
-      return { ok: true, url: data.url };
+      return { ok: true, url: data.url, key: typeof data.key === 'string' ? data.key : undefined };
     } catch {
       return { ok: false, error: 'Network error while uploading icon' };
     }
   };
 
-  const handleDeleteApp = async (id: string): Promise<{ ok: boolean; error?: string }> => {
-    if (!adminToken) return { ok: false, error: 'Authentication required' };
-    try {
-      const res = await fetch(`/api/apps/${encodeURIComponent(id)}`, {
-        method: 'DELETE',
+  const uploadApkViaServerMultipart = async (
+    file: File,
+    onProgress: (percent: number) => void,
+    onStageChange?: (stage: string) => void
+  ): Promise<{ ok: boolean; url?: string; key?: string; status?: number; error?: string }> => {
+    let activeUploadId = '';
+    let activeKey = '';
+    const abortMultipart = async () => {
+      if (!activeUploadId || !activeKey || !adminToken) return;
+      await fetch('/api/upload-apk/multipart/abort', {
+        method: 'POST',
         headers: {
+          'Content-Type': 'application/json',
           Authorization: `Bearer ${adminToken}`,
         },
+        body: JSON.stringify({ uploadId: activeUploadId, key: activeKey }),
+      }).catch(() => undefined);
+    };
+
+    try {
+      onStageChange?.('Starting secure server relay upload...');
+      const startRes = await fetch('/api/upload-apk/multipart/start', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ fileName: file.name, sizeBytes: file.size }),
       });
-      const data = await res.json();
+      const startData = await startRes.json().catch(() => ({}));
+      if (startRes.status === 401) {
+        handleLogout();
+        return { ok: false, status: 401, error: 'Session expired. Please sign in again.' };
+      }
+      if (!startRes.ok || !startData.uploadId || !startData.key || !startData.publicUrl) {
+        return {
+          ok: false,
+          status: startRes.status,
+          error: startData.error || `Server relay start failed (HTTP ${startRes.status}).`,
+        };
+      }
+
+      activeUploadId = startData.uploadId;
+      activeKey = startData.key;
+      const partSize =
+        Number.isFinite(Number(startData.partSize)) && Number(startData.partSize) >= 5 * 1024 * 1024
+          ? Number(startData.partSize)
+          : 8 * 1024 * 1024;
+      const totalParts = Math.ceil(file.size / partSize);
+      const completedParts: Array<{ partNumber: number; etag: string }> = [];
+
+      for (let partNumber = 1; partNumber <= totalParts; partNumber++) {
+        const start = (partNumber - 1) * partSize;
+        const end = Math.min(file.size, start + partSize);
+        const chunk = file.slice(start, end);
+        onStageChange?.(`Uploading via server relay (part ${partNumber}/${totalParts})...`);
+
+        const partUrl =
+          `/api/upload-apk/multipart/part?uploadId=${encodeURIComponent(activeUploadId)}` +
+          `&key=${encodeURIComponent(activeKey)}&partNumber=${partNumber}`;
+
+        const partResult = await new Promise<{ etag: string }>((resolve, reject) => {
+          const xhr = new XMLHttpRequest();
+          xhr.open('POST', partUrl, true);
+          xhr.setRequestHeader('Authorization', `Bearer ${adminToken}`);
+          xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+          xhr.timeout = 180000;
+          xhr.upload.onprogress = (evt) => {
+            if (evt.lengthComputable) {
+              const overall = start + evt.loaded;
+              onProgress(Math.min(99, Math.round((overall / file.size) * 100)));
+            }
+          };
+          xhr.onload = () => {
+            let parsed: { etag?: string; error?: string } = {};
+            try {
+              parsed = JSON.parse(xhr.responseText || '{}');
+            } catch {
+              // ignore non-JSON body
+            }
+            if (xhr.status === 401) {
+              handleLogout();
+              reject({ status: 401, message: 'Session expired. Please sign in again.' });
+              return;
+            }
+            if (xhr.status >= 200 && xhr.status < 300 && parsed.etag) {
+              resolve({ etag: parsed.etag });
+            } else {
+              reject({
+                status: xhr.status,
+                message: parsed.error || `Part ${partNumber} rejected (HTTP ${xhr.status}).`,
+              });
+            }
+          };
+          xhr.onerror = () => {
+            reject({ status: 0, message: `Network error uploading part ${partNumber}.` });
+          };
+          xhr.ontimeout = () => {
+            reject({ status: 408, message: `Timed out uploading part ${partNumber}.` });
+          };
+          xhr.send(chunk);
+        });
+
+        completedParts.push({ partNumber, etag: partResult.etag });
+      }
+
+      onStageChange?.('Finalizing APK in Cloudflare R2...');
+      const completeRes = await fetch('/api/upload-apk/multipart/complete', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          uploadId: activeUploadId,
+          key: activeKey,
+          parts: completedParts,
+        }),
+      });
+      const completeData = await completeRes.json().catch(() => ({}));
+      if (!completeRes.ok || !completeData.url) {
+        await abortMultipart();
+        return {
+          ok: false,
+          status: completeRes.status,
+          error: completeData.error || `Failed to finalize upload (HTTP ${completeRes.status}).`,
+        };
+      }
+
+      onProgress(100);
+      return { ok: true, url: completeData.url, key: completeData.key || activeKey };
+    } catch (err) {
+      await abortMultipart();
+      const e = err as { status?: number; message?: string };
+      return {
+        ok: false,
+        status: typeof e?.status === 'number' ? e.status : undefined,
+        error:
+          e?.message ||
+          (err instanceof Error ? err.message : 'Network error during server relay upload.'),
+      };
+    }
+  };
+
+  const handleUploadApk = async (
+    file: File,
+    onProgress: (percent: number) => void,
+    onStageChange?: (stage: string) => void
+  ): Promise<{
+    ok: boolean;
+    url?: string;
+    key?: string;
+    method?: 'direct-r2' | 'server-relay';
+    error?: string;
+  }> => {
+    if (!adminToken) return { ok: false, error: 'Authentication required. Please sign in again.' };
+    if (!file.name.toLowerCase().endsWith('.apk')) {
+      return { ok: false, error: 'Please select a valid .apk file.' };
+    }
+    if (file.size <= 0 || file.size > 250 * 1024 * 1024) {
+      return { ok: false, error: 'APK file size must be between 1 byte and 250 MB.' };
+    }
+
+    let directFailureDetail = '';
+
+    // Attempt 1: Direct presigned PUT to Cloudflare R2 (fast path, minimal exact signed headers)
+    try {
+      onStageChange?.('Preparing direct R2 upload...');
+      const res = await fetch('/api/upload-apk-url', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({
+          fileName: file.name,
+          sizeBytes: file.size,
+          contentType: 'application/octet-stream',
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
       if (res.status === 401) {
         handleLogout();
         return { ok: false, error: 'Session expired. Please sign in again.' };
       }
-      if (!res.ok || !Array.isArray(data.apps)) {
-        return { ok: false, error: data.error || 'Failed to remove app' };
+
+      if (!res.ok || !data.uploadUrl || !data.publicUrl || !data.key) {
+        directFailureDetail = `Presigned URL error (HTTP ${res.status}): ${data.error || 'Missing uploadUrl'}`;
+      } else {
+        let parsedUrl: URL | null = null;
+        try {
+          parsedUrl = new URL(data.uploadUrl);
+        } catch {
+          parsedUrl = null;
+        }
+
+        if (!parsedUrl || (parsedUrl.protocol !== 'https:' && parsedUrl.protocol !== 'http:')) {
+          directFailureDetail = 'Presigned URL was malformed.';
+        } else {
+          const signedContentType =
+            typeof data.contentType === 'string' && data.contentType.trim()
+              ? data.contentType.trim()
+              : 'application/octet-stream';
+
+          onStageChange?.('Uploading directly to Cloudflare R2...');
+          const directOk = await new Promise<{ ok: true } | { ok: false; detail: string }>((resolve) => {
+            const xhr = new XMLHttpRequest();
+            xhr.open('PUT', data.uploadUrl, true);
+            // Send ONLY the exact Content-Type header that was signed — no extra unsigned headers
+            xhr.setRequestHeader('Content-Type', signedContentType);
+            xhr.timeout = 180000;
+            xhr.upload.onprogress = (evt) => {
+              if (evt.lengthComputable) {
+                onProgress(Math.min(99, Math.round((evt.loaded / evt.total) * 100)));
+              }
+            };
+            xhr.onload = () => {
+              if (xhr.status >= 200 && xhr.status < 300) {
+                onProgress(100);
+                resolve({ ok: true });
+                return;
+              }
+              const xmlCode = /<Code>([^<]+)<\/Code>/.exec(xhr.responseText || '')?.[1];
+              const reason = xmlCode ? `${xmlCode}` : xhr.statusText || 'Rejected by storage';
+              resolve({
+                ok: false,
+                detail: `Direct R2 PUT rejected (HTTP ${xhr.status}: ${reason})`,
+              });
+            };
+            xhr.onerror = () => {
+              resolve({
+                ok: false,
+                detail: 'Direct R2 PUT blocked (CORS/network error, HTTP 0)',
+              });
+            };
+            xhr.ontimeout = () => {
+              resolve({
+                ok: false,
+                detail: 'Direct R2 PUT timed out',
+              });
+            };
+            xhr.send(file);
+          });
+
+          if (directOk.ok) {
+            return { ok: true, url: data.publicUrl, key: data.key, method: 'direct-r2' };
+          }
+          directFailureDetail = directOk.detail;
+        }
       }
-      setApps(data.apps);
+    } catch (err) {
+      directFailureDetail = `Direct R2 request failed (${err instanceof Error ? err.message : 'network error'})`;
+    }
+
+    // Attempt 2: Automatic fallback via backend multipart relay (bypasses iframe CORS & 32MB body limits)
+    onProgress(0);
+    onStageChange?.('Direct upload unavailable — retrying via secure server relay...');
+    const fallback = await uploadApkViaServerMultipart(file, onProgress, onStageChange);
+    if (fallback.ok && fallback.url && fallback.key) {
+      return { ok: true, url: fallback.url, key: fallback.key, method: 'server-relay' };
+    }
+
+    const fallbackStatus = fallback.status ? ` (HTTP ${fallback.status})` : '';
+    return {
+      ok: false,
+      error: `${directFailureDetail}. Server relay fallback also failed${fallbackStatus}: ${
+        fallback.error || 'Unknown upload error'
+      }.`,
+    };
+  };
+
+  const handleDeleteStorageObject = async (key: string): Promise<void> => {
+    if (!adminToken || !key) return;
+    try {
+      await fetch('/api/storage/delete', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ key }),
+      });
+    } catch {
+      // Non-fatal cleanup attempt
+    }
+  };
+
+  const handleDeleteApp = async (id: string): Promise<{ ok: boolean; error?: string }> => {
+    if (!adminToken) return { ok: false, error: 'Authentication required' };
+    if (!isCloudOwner) {
+      return {
+        ok: false,
+        error: 'Click "Verify Cloud" above to authenticate your owner Google account before removing apps.',
+      };
+    }
+    const target = apps.find((item) => item.id === id);
+    try {
+      await deleteAppFromFirestore(id);
+      if (target?.iconStorageKey) {
+        await handleDeleteStorageObject(target.iconStorageKey);
+      }
+      if (target?.apkStorageKey) {
+        await handleDeleteStorageObject(target.apkStorageKey);
+      }
+      setApps((prev) => prev.filter((item) => item.id !== id));
       if (selectedApp?.id === id) {
         setSelectedApp(null);
       }
       return { ok: true };
-    } catch {
-      return { ok: false, error: 'Network error while removing app' };
+    } catch (err) {
+      return { ok: false, error: extractFriendlyError(err, 'Failed to remove app from Firestore.') };
+    }
+  };
+
+  const handleMigrateToFirestore = async (): Promise<{ ok: boolean; count?: number; error?: string }> => {
+    if (!adminToken) return { ok: false, error: 'Authentication required' };
+    if (!isCloudOwner) {
+      return {
+        ok: false,
+        error: 'Click "Verify Cloud" above before migrating existing apps to Firestore.',
+      };
+    }
+    try {
+      let source = apps;
+      try {
+        const res = await fetch('/api/apps');
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data.apps) && data.apps.length > 0) {
+            source = data.apps;
+          }
+        }
+      } catch {
+        // Use currently loaded list
+      }
+      const migratedCount = await migrateAppsToFirestore(source);
+      setMigrationCompleted(true);
+      await loadCatalog();
+      return { ok: true, count: migratedCount };
+    } catch (err) {
+      return {
+        ok: false,
+        error: extractFriendlyError(err, 'Failed to migrate apps to Firestore.'),
+      };
     }
   };
 
   const handleResetDefaults = async (): Promise<{ ok: boolean; error?: string }> => {
     if (!adminToken) return { ok: false, error: 'Authentication required' };
+    if (firestoreHasApps) {
+      return {
+        ok: false,
+        error:
+          'Cloud catalog is active in Firestore. Delete individual apps from the list to avoid overwriting permanent cloud records.',
+      };
+    }
     try {
       const res = await fetch('/api/apps/reset', {
         method: 'POST',
@@ -297,11 +708,21 @@ function App() {
             <RecordAppPage
               apps={apps}
               isAuthenticated={Boolean(adminToken)}
+              isCloudOwner={isCloudOwner}
+              cloudAuthBusy={cloudAuthBusy}
+              firestoreHasApps={firestoreHasApps}
+              migrationCompleted={migrationCompleted}
+              r2Configured={r2Configured}
+              onVerifyCloudOwner={handleVerifyCloudOwner}
+              onSignOutCloud={handleSignOutCloud}
               onLoginSuccess={handleLoginSuccess}
               onLogout={handleLogout}
               onAddApp={handleAddApp}
               onUploadIcon={handleUploadIcon}
+              onUploadApk={handleUploadApk}
+              onDeleteStorageObject={handleDeleteStorageObject}
               onDeleteApp={handleDeleteApp}
+              onMigrateToFirestore={handleMigrateToFirestore}
               onResetDefaults={handleResetDefaults}
               onSelectApp={handleGetApp}
               onBack={() => setIsRecordAppOpen(false)}

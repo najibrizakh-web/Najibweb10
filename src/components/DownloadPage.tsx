@@ -64,8 +64,12 @@ const DownloadPage: React.FC<DownloadPageProps> = ({ app, allApps, onBack, onSel
         setIsRedirected(true);
         // Optional native WebView AdMob interstitial before opening external download node
         await notifyInterstitialOpportunity('install_complete', app.id);
-        // Automatically open the configured download link or fallback Play Store link
-        window.open(app.downloadUrl || 'https://play.google.com/store', '_blank');
+        // Automatically open the configured safe download link or fallback Play Store link
+        const candidateUrl = (app.downloadUrl || '').trim();
+        const safeUrl = /^https?:\/\//i.test(candidateUrl)
+          ? candidateUrl
+          : 'https://play.google.com/store';
+        window.open(safeUrl, '_blank', 'noopener,noreferrer');
       }, 1800); // 1.8s delay so user sees "Complete" before jump
       return () => clearTimeout(redirectTimer);
     }

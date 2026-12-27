@@ -1,4 +1,3 @@
-
 export type Category = 'All' | 'AI' | 'Security' | 'Gaming' | 'Earning' | 'Iconic';
 
 export interface AppItem {
@@ -9,10 +8,16 @@ export interface AppItem {
   downloads: string;
   icon: string;
   iconImage?: string;
+  iconStorageKey?: string;
   gradient: string;
   iconColor: string;
   version?: string;
   size?: string;
   description?: string;
   downloadUrl?: string;
+  apkStorageKey?: string;
+  sortOrder?: number;
+  createdBy?: string;
+  createdAt?: unknown;
+  updatedAt?: unknown;
 }

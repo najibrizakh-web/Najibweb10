@@ -1,0 +1,181 @@
+{
+  "entities": {
+    "AppItem": {
+      "title": "AppItem",
+      "description": "A published software or Android APK listing displayed in the Najib Razzak marketplace.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique document ID matching the Firestore path parameter.",
+          "minLength": 1,
+          "maxLength": 120,
+          "pattern": "^[A-Za-z0-9_-]{1,120}$"
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the app.",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "category": {
+          "type": "string",
+          "description": "Marketplace category.",
+          "enum": ["AI", "Security", "Gaming", "Earning", "Iconic"]
+        },
+        "rating": {
+          "type": "number",
+          "description": "Star rating between 1.0 and 5.0.",
+          "minimum": 1,
+          "maximum": 5
+        },
+        "downloads": {
+          "type": "string",
+          "description": "Formatted download count label (e.g. 1.0K).",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "icon": {
+          "type": "string",
+          "description": "Material Symbols icon identifier.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "iconImage": {
+          "type": "string",
+          "description": "Optional public HTTPS URL or local /uploads/ path for a custom icon image.",
+          "maxLength": 1000,
+          "pattern": "^(https?://.+|/uploads/[A-Za-z0-9._-]+)$"
+        },
+        "iconStorageKey": {
+          "type": "string",
+          "description": "Optional Cloudflare R2 object key for cleanup when deleted.",
+          "maxLength": 200,
+          "pattern": "^icons/[A-Za-z0-9._-]+$"
+        },
+        "gradient": {
+          "type": "string",
+          "description": "Tailwind gradient utility class pair.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "iconColor": {
+          "type": "string",
+          "description": "Tailwind text color class for preset icons.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "version": {
+          "type": "string",
+          "description": "App version string.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "size": {
+          "type": "string",
+          "description": "Formatted APK/package file size label.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "description": {
+          "type": "string",
+          "description": "Short description displayed on the download page.",
+          "maxLength": 1500
+        },
+        "downloadUrl": {
+          "type": "string",
+          "description": "Optional external HTTPS download URL or Cloudflare R2 public APK URL.",
+          "maxLength": 1000,
+          "pattern": "^https?://.+"
+        },
+        "apkStorageKey": {
+          "type": "string",
+          "description": "Optional Cloudflare R2 object key for an uploaded APK file.",
+          "maxLength": 200,
+          "pattern": "^apks/[A-Za-z0-9._-]+$"
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Descending sort order value (epoch milliseconds for newly published apps).",
+          "minimum": 0,
+          "maximum": 9999999999999
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Firebase Auth UID of the verified owner who created the record.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the record was created (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the record was last updated."
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "category",
+        "rating",
+        "downloads",
+        "icon",
+        "gradient",
+        "iconColor",
+        "sortOrder",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ],
+      "additionalProperties": false
+    },
+    "MigrationMeta": {
+      "title": "MigrationMeta",
+      "description": "One-time migration sentinel preventing accidental duplicate or overwrite imports.",
+      "type": "object",
+      "properties": {
+        "completed": {
+          "type": "boolean",
+          "description": "Set to true once initial catalog migration completes."
+        },
+        "migratedCount": {
+          "type": "integer",
+          "description": "Number of apps imported during the one-time migration.",
+          "minimum": 0,
+          "maximum": 500
+        },
+        "migratedBy": {
+          "type": "string",
+          "description": "Firebase Auth UID of the verified owner who triggered migration.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "migratedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the migration."
+        }
+      },
+      "required": ["completed", "migratedCount", "migratedBy", "migratedAt"],
+      "additionalProperties": false
+    }
+  },
+  "firestore": {
+    "/apps/{appId}": {
+      "schema": {
+        "$ref": "#/entities/AppItem"
+      },
+      "description": "Publicly readable catalog of apps and APKs; write access strictly limited to the verified site owner."
+    },
+    "/system_config/migration_meta": {
+      "schema": {
+        "$ref": "#/entities/MigrationMeta"
+      },
+      "description": "Owner-only one-time migration sentinel document."
+    }
+  }
+}

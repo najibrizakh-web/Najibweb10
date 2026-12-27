@@ -1,0 +1,173 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Default-deny catch-all rule
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Helper functions
+    function isVerifiedOwner() {
+      return request.auth != null
+        && request.auth.token.email_verified == true
+        && request.auth.token.email == 'najibrazakh113@gmail.com';
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.matches('^[A-Za-z0-9_-]{1,120}$');
+    }
+
+    function isValidCategory(cat) {
+      return cat in ['AI', 'Security', 'Gaming', 'Earning', 'Iconic'];
+    }
+
+    function isValidHttpUrl(url) {
+      return url is string
+        && url.size() <= 1000
+        && url.matches('^https?://.+');
+    }
+
+    function isValidIconImage(url) {
+      return url is string
+        && url.size() <= 1000
+        && !url.matches('.*\\.\\..*')
+        && (url.matches('^https?://.+') || url.matches('^/uploads/[A-Za-z0-9._-]+$'));
+    }
+
+    function isValidStorageKey(key, prefix) {
+      return key is string
+        && key.size() <= 200
+        && !key.matches('.*\\.\\..*')
+        && key.matches('^' + prefix + '/[A-Za-z0-9._-]+$');
+    }
+
+    function isValidAppPayload(data, appId) {
+      let requiredKeys = [
+        'id',
+        'name',
+        'category',
+        'rating',
+        'downloads',
+        'icon',
+        'gradient',
+        'iconColor',
+        'sortOrder',
+        'createdBy',
+        'createdAt',
+        'updatedAt'
+      ];
+      let allowedKeys = [
+        'id',
+        'name',
+        'category',
+        'rating',
+        'downloads',
+        'icon',
+        'iconImage',
+        'iconStorageKey',
+        'gradient',
+        'iconColor',
+        'version',
+        'size',
+        'description',
+        'downloadUrl',
+        'apkStorageKey',
+        'sortOrder',
+        'createdBy',
+        'createdAt',
+        'updatedAt'
+      ];
+
+      return data.keys().hasAll(requiredKeys)
+        && data.keys().hasOnly(allowedKeys)
+        && isValidId(appId)
+        && data.id == appId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 100
+        && isValidCategory(data.category)
+        && data.rating is number && data.rating >= 1 && data.rating <= 5
+        && data.downloads is string && data.downloads.size() >= 1 && data.downloads.size() <= 40
+        && data.icon is string && data.icon.size() >= 1 && data.icon.size() <= 60
+        && data.gradient is string && data.gradient.size() >= 1 && data.gradient.size() <= 120
+        && data.iconColor is string && data.iconColor.size() >= 1 && data.iconColor.size() <= 80
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 9999999999999
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('iconImage' in data) || isValidIconImage(data.iconImage))
+        && (!('iconStorageKey' in data) || isValidStorageKey(data.iconStorageKey, 'icons'))
+        && (!('version' in data) || (data.version is string && data.version.size() >= 1 && data.version.size() <= 40))
+        && (!('size' in data) || (data.size is string && data.size.size() >= 1 && data.size.size() <= 40))
+        && (!('description' in data) || (data.description is string && data.description.size() <= 1500))
+        && (!('downloadUrl' in data) || isValidHttpUrl(data.downloadUrl))
+        && (!('apkStorageKey' in data) || isValidStorageKey(data.apkStorageKey, 'apks'));
+    }
+
+    function isValidMigrationMeta(data) {
+      let keys = ['completed', 'migratedCount', 'migratedBy', 'migratedAt'];
+      return data.keys().hasAll(keys)
+        && data.keys().hasOnly(keys)
+        && data.completed == true
+        && data.migratedCount is int && data.migratedCount >= 0 && data.migratedCount <= 500
+        && data.migratedBy == request.auth.uid
+        && data.migratedAt == request.time;
+    }
+
+    // 3. Startup connectivity check (read-only single doc get)
+    match /test/connection {
+      allow get: if true;
+    }
+
+    // 4. Public marketplace catalog (verified owner write only)
+    match /apps/{appId} {
+      allow get, list: if true;
+
+      allow create: if isVerifiedOwner()
+        && isValidAppPayload(incoming(), appId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner()
+        && isValidAppPayload(incoming(), appId)
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name',
+          'category',
+          'rating',
+          'downloads',
+          'icon',
+          'iconImage',
+          'iconStorageKey',
+          'gradient',
+          'iconColor',
+          'version',
+          'size',
+          'description',
+          'downloadUrl',
+          'apkStorageKey',
+          'sortOrder',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedOwner();
+    }
+
+    // 5. One-time migration sentinel (owner read & single create only)
+    match /system_config/migration_meta {
+      allow get: if isVerifiedOwner();
+      allow create: if isVerifiedOwner() && isValidMigrationMeta(incoming());
+      allow update, delete: if false;
+    }
+  }
+}

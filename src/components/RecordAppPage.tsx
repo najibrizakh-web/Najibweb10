@@ -1,14 +1,34 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { AppItem, Category } from '../types';
 
 interface RecordAppPageProps {
   apps: AppItem[];
   isAuthenticated: boolean;
+  isCloudOwner: boolean;
+  cloudAuthBusy: boolean;
+  firestoreHasApps: boolean;
+  migrationCompleted: boolean;
+  r2Configured: boolean | null;
+  onVerifyCloudOwner: () => Promise<{ ok: boolean; error?: string }>;
+  onSignOutCloud: () => Promise<void>;
   onLoginSuccess: (token: string) => void;
   onLogout: () => void;
   onAddApp: (newApp: Omit<AppItem, 'id'>) => Promise<{ ok: boolean; error?: string }>;
-  onUploadIcon: (dataUrl: string) => Promise<{ ok: boolean; url?: string; error?: string }>;
+  onUploadIcon: (dataUrl: string) => Promise<{ ok: boolean; url?: string; key?: string; error?: string }>;
+  onUploadApk: (
+    file: File,
+    onProgress: (percent: number) => void,
+    onStageChange?: (stage: string) => void
+  ) => Promise<{
+    ok: boolean;
+    url?: string;
+    key?: string;
+    method?: 'direct-r2' | 'server-relay';
+    error?: string;
+  }>;
+  onDeleteStorageObject: (key: string) => Promise<void>;
   onDeleteApp: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  onMigrateToFirestore: () => Promise<{ ok: boolean; count?: number; error?: string }>;
   onResetDefaults: () => Promise<{ ok: boolean; error?: string }>;
   onSelectApp: (app: AppItem) => void;
   onBack: () => void;
@@ -49,11 +69,21 @@ const GRADIENT_PRESETS = [
 const RecordAppPage: React.FC<RecordAppPageProps> = ({
   apps,
   isAuthenticated,
+  isCloudOwner,
+  cloudAuthBusy,
+  firestoreHasApps,
+  migrationCompleted,
+  r2Configured,
+  onVerifyCloudOwner,
+  onSignOutCloud,
   onLoginSuccess,
   onLogout,
   onAddApp,
   onUploadIcon,
+  onUploadApk,
+  onDeleteStorageObject,
   onDeleteApp,
+  onMigrateToFirestore,
   onResetDefaults,
   onSelectApp,
   onBack,
@@ -61,14 +91,20 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
   // Login Gate State
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [loggingIn, setLoggingIn] = useState(false);
+  const [authConfigured, setAuthConfigured] = useState<boolean | null>(null);
 
   // Dashboard State
   const [activeTab, setActiveTab] = useState<'add' | 'manage'>('add');
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [cloudNotice, setCloudNotice] = useState('');
+  const [migrating, setMigrating] = useState(false);
+  const [manageMessage, setManageMessage] = useState('');
+  const [manageError, setManageError] = useState('');
 
   // Form State
   const [name, setName] = useState('');
@@ -79,10 +115,19 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
   const [rating, setRating] = useState('4.9');
   const [icon, setIcon] = useState('psychology');
   const [iconImage, setIconImage] = useState<string>('');
+  const [iconStorageKey, setIconStorageKey] = useState<string>('');
   const [iconFileName, setIconFileName] = useState<string>('');
   const [uploadingIcon, setUploadingIcon] = useState(false);
   const [gradientIndex, setGradientIndex] = useState(0);
   const [downloadUrl, setDownloadUrl] = useState('');
+  const [apkStorageKey, setApkStorageKey] = useState('');
+  const [apkFileName, setApkFileName] = useState('');
+  const [uploadingApk, setUploadingApk] = useState(false);
+  const [apkProgress, setApkProgress] = useState(0);
+  const [apkStage, setApkStage] = useState('');
+  const [apkUploadMethod, setApkUploadMethod] = useState<'direct-r2' | 'server-relay' | null>(null);
+  const [apkUploadError, setApkUploadError] = useState('');
+  const [lastApkFile, setLastApkFile] = useState<File | null>(null);
   const [description, setDescription] = useState('');
   const [formError, setFormError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
@@ -92,6 +137,25 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
   const [filterCategory, setFilterCategory] = useState<Category>('All');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
+
+  // Check whether server admin credentials are already configured
+  useEffect(() => {
+    if (isAuthenticated) return;
+    let active = true;
+    fetch('/api/admin/status')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (active && data && typeof data.configured === 'boolean') {
+          setAuthConfigured(data.configured);
+        }
+      })
+      .catch(() => {
+        if (active) setAuthConfigured(true);
+      });
+    return () => {
+      active = false;
+    };
+  }, [isAuthenticated]);
 
   const selectedGradient = GRADIENT_PRESETS[gradientIndex] || GRADIENT_PRESETS[0];
 
@@ -112,14 +176,28 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
     e.preventDefault();
     setLoginError('');
 
+    const isSetupMode = authConfigured === false;
+
     if (!username.trim() || !password) {
       setLoginError('Please enter both username and password.');
       return;
     }
 
+    if (isSetupMode) {
+      if (password.length < 8) {
+        setLoginError('Choose a password with at least 8 characters.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setLoginError('Passwords do not match.');
+        return;
+      }
+    }
+
     setLoggingIn(true);
     try {
-      const res = await fetch('/api/admin/login', {
+      const endpoint = isSetupMode ? '/api/admin/setup' : '/api/admin/login';
+      const res = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: username.trim(), password }),
@@ -131,6 +209,8 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
       }
       setUsername('');
       setPassword('');
+      setConfirmPassword('');
+      setAuthConfigured(true);
       onLoginSuccess(data.token);
     } catch {
       setLoginError('Unable to verify credentials. Please try again.');
@@ -160,6 +240,7 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
       downloads: downloads.trim() || '1.0K',
       icon: icon.trim() || 'apps',
       iconImage: iconImage || undefined,
+      iconStorageKey: iconStorageKey || undefined,
       gradient: selectedGradient.value,
       iconColor: selectedGradient.iconColor,
       version: version.trim() || '1.0.0',
@@ -168,6 +249,7 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
         description.trim() ||
         `${trimmedName} — curated ${category} protocol optimized for high-speed performance.`,
       downloadUrl: downloadUrl.trim() || undefined,
+      apkStorageKey: apkStorageKey || undefined,
     });
     setSubmitting(false);
 
@@ -180,7 +262,15 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
     setName('');
     setDescription('');
     setDownloadUrl('');
+    setApkStorageKey('');
+    setApkFileName('');
+    setApkProgress(0);
+    setApkStage('');
+    setApkUploadMethod(null);
+    setApkUploadError('');
+    setLastApkFile(null);
     setIconImage('');
+    setIconStorageKey('');
     setIconFileName('');
   };
 
@@ -215,11 +305,89 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
         return;
       }
 
+      if (iconStorageKey) {
+        void onDeleteStorageObject(iconStorageKey);
+      }
       setIconImage(uploaded.url);
+      setIconStorageKey(uploaded.key || '');
       setIconFileName(file.name);
     };
     reader.readAsDataURL(file);
     e.target.value = '';
+  };
+
+  const runApkUpload = async (file: File) => {
+    setFormError('');
+    setApkUploadError('');
+    if (!file.name.toLowerCase().endsWith('.apk')) {
+      setApkUploadError('Please select an Android .apk package file.');
+      return;
+    }
+    if (file.size > 250 * 1024 * 1024) {
+      setApkUploadError('APK file must be 250MB or smaller.');
+      return;
+    }
+
+    setLastApkFile(file);
+    setUploadingApk(true);
+    setApkProgress(0);
+    setApkStage('Preparing upload...');
+    const uploaded = await onUploadApk(
+      file,
+      (pct) => setApkProgress(pct),
+      (stage) => setApkStage(stage)
+    );
+    setUploadingApk(false);
+    setApkStage('');
+
+    if (!uploaded.ok || !uploaded.url) {
+      setApkProgress(0);
+      setApkUploadError(uploaded.error || 'Failed to upload APK file.');
+      return;
+    }
+
+    if (apkStorageKey) {
+      void onDeleteStorageObject(apkStorageKey);
+    }
+    setDownloadUrl(uploaded.url);
+    setApkStorageKey(uploaded.key || '');
+    setApkFileName(file.name);
+    setApkUploadMethod(uploaded.method || null);
+    setApkUploadError('');
+    const sizeMb = Math.max(0.1, file.size / (1024 * 1024));
+    setSize(sizeMb >= 10 ? `${Math.round(sizeMb)} MB` : `${sizeMb.toFixed(1)} MB`);
+  };
+
+  const handleApkFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    await runApkUpload(file);
+  };
+
+  const handleRemoveApk = () => {
+    const keyToDelete = apkStorageKey;
+    setApkStorageKey('');
+    setApkFileName('');
+    setApkProgress(0);
+    setApkStage('');
+    setApkUploadMethod(null);
+    setApkUploadError('');
+    setLastApkFile(null);
+    setDownloadUrl('');
+    if (keyToDelete) {
+      void onDeleteStorageObject(keyToDelete);
+    }
+  };
+
+  const handleRemoveIcon = () => {
+    const keyToDelete = iconStorageKey;
+    setIconImage('');
+    setIconStorageKey('');
+    setIconFileName('');
+    if (keyToDelete) {
+      void onDeleteStorageObject(keyToDelete);
+    }
   };
 
   // Private Lock Screen when visitor is not authenticated
@@ -250,10 +418,12 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
               </span>
             </div>
             <h2 className="text-2xl md:text-3xl font-black text-white tracking-tighter uppercase text-glow">
-              Record App Locked
+              {authConfigured === false ? 'Create Admin Access' : 'Record App Locked'}
             </h2>
             <p className="text-xs text-white/45 font-medium max-w-xs">
-              This management panel is restricted to the site owner. Enter your admin credentials to add or remove apps.
+              {authConfigured === false
+                ? 'One-time setup: choose your private admin username and password (min 8 characters) to lock this panel.'
+                : 'This management panel is restricted to the site owner. Enter your admin credentials to add or remove apps.'}
             </p>
           </div>
 
@@ -294,10 +464,10 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
                 </span>
                 <input
                   type={showPassword ? 'text' : 'password'}
-                  autoComplete="current-password"
+                  autoComplete={authConfigured === false ? 'new-password' : 'current-password'}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter password"
+                  placeholder={authConfigured === false ? 'Min 8 characters' : 'Enter password'}
                   className="w-full rounded-xl bg-white/5 border border-white/10 focus:border-ios-cyan/60 focus:outline-none pl-10 pr-11 py-3 text-sm font-bold text-white placeholder:text-white/25"
                 />
                 <button
@@ -313,6 +483,27 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
               </div>
             </div>
 
+            {authConfigured === false && (
+              <div className="flex flex-col gap-1.5">
+                <label className="text-[10px] font-black uppercase tracking-[0.2em] text-white/50">
+                  Confirm Password
+                </label>
+                <div className="relative">
+                  <span className="material-symbols-outlined text-white/30 absolute left-3.5 top-1/2 -translate-y-1/2 text-lg">
+                    lock
+                  </span>
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter password"
+                    className="w-full rounded-xl bg-white/5 border border-white/10 focus:border-ios-cyan/60 focus:outline-none pl-10 pr-4 py-3 text-sm font-bold text-white placeholder:text-white/25"
+                  />
+                </div>
+              </div>
+            )}
+
             <button
               type="submit"
               disabled={loggingIn}
@@ -321,7 +512,11 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
               <span className="material-symbols-outlined text-lg">
                 {loggingIn ? 'hourglass_top' : 'lock_open'}
               </span>
-              {loggingIn ? 'Verifying...' : 'Unlock Record App'}
+              {loggingIn
+                ? 'Verifying...'
+                : authConfigured === false
+                ? 'Save & Unlock Admin'
+                : 'Unlock Record App'}
             </button>
           </form>
         </div>
@@ -344,11 +539,45 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
           Return to Archive
         </button>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-[9px] font-black uppercase tracking-[0.2em] text-emerald-300">
             <span className="size-1.5 rounded-full bg-emerald-400"></span>
             Admin Unlocked
           </span>
+
+          {isCloudOwner ? (
+            <button
+              type="button"
+              onClick={async () => {
+                setCloudNotice('');
+                await onSignOutCloud();
+              }}
+              title="Signed in as verified Firestore owner (click to sign out)"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-ios-cyan/15 border border-ios-cyan/40 text-[9px] font-black uppercase tracking-[0.2em] text-ios-cyan hover:bg-ios-cyan/25 transition-all"
+            >
+              <span className="material-symbols-outlined text-xs">cloud_done</span>
+              Cloud Synced
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={cloudAuthBusy}
+              onClick={async () => {
+                setCloudNotice('');
+                const res = await onVerifyCloudOwner();
+                if (!res.ok && res.error) {
+                  setCloudNotice(res.error);
+                }
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-amber-500/15 border border-amber-400/40 text-[9px] font-black uppercase tracking-[0.2em] text-amber-200 hover:bg-amber-500/25 transition-all disabled:opacity-60"
+            >
+              <span className="material-symbols-outlined text-xs">
+                {cloudAuthBusy ? 'hourglass_top' : 'cloud_upload'}
+              </span>
+              {cloudAuthBusy ? 'Verifying...' : 'Verify Cloud'}
+            </button>
+          )}
+
           <button
             type="button"
             onClick={onLogout}
@@ -359,6 +588,13 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
           </button>
         </div>
       </div>
+
+      {cloudNotice && (
+        <div className="mb-6 rounded-xl bg-amber-500/15 border border-amber-400/35 px-4 py-3 text-xs font-bold text-amber-100 flex items-center gap-2">
+          <span className="material-symbols-outlined text-base">info</span>
+          {cloudNotice}
+        </div>
+      )}
 
       {/* Page Title */}
       <div className="mb-8 md:mb-12 flex flex-col sm:flex-row sm:items-end justify-between gap-6 border-b border-white/5 pb-6">
@@ -539,18 +775,117 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
               </div>
             </div>
 
-            {/* Download URL */}
-            <div className="flex flex-col gap-2">
+            {/* Download URL + Optional Direct APK Upload */}
+            <div className="flex flex-col gap-3">
               <label className="text-[10px] font-black uppercase tracking-[0.2em] text-white/50">
                 Download Link (Optional)
               </label>
               <input
                 type="url"
                 value={downloadUrl}
-                onChange={(e) => setDownloadUrl(e.target.value)}
+                onChange={(e) => {
+                  setDownloadUrl(e.target.value);
+                  if (apkStorageKey) {
+                    setApkStorageKey('');
+                    setApkFileName('');
+                    setApkProgress(0);
+                  }
+                }}
                 placeholder="https://example.com/your-app-download"
                 className="w-full rounded-xl bg-white/5 border border-white/10 focus:border-ios-cyan/60 focus:outline-none px-4 py-3 text-xs font-bold text-white placeholder:text-white/25"
               />
+
+              {/* Direct APK Upload (Cloudflare R2) */}
+              <div className="rounded-2xl bg-white/[0.04] border border-dashed border-white/20 hover:border-ios-cyan/50 transition-colors p-4 flex flex-col gap-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="size-12 rounded-xl bg-white/5 border border-white/15 flex items-center justify-center shrink-0">
+                      <span className="material-symbols-outlined text-2xl text-ios-cyan">
+                        {apkStorageKey ? 'verified' : 'android'}
+                      </span>
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs font-black uppercase tracking-wider text-white truncate">
+                        {apkStorageKey
+                          ? apkFileName || 'APK Uploaded to R2'
+                          : uploadingApk
+                          ? `Uploading APK... ${apkProgress}%`
+                          : 'Or Upload APK File Directly'}
+                      </p>
+                      <p className="text-[10px] text-white/40 font-medium mt-0.5">
+                        {uploadingApk && apkStage
+                          ? apkStage
+                          : apkStorageKey
+                          ? apkUploadMethod === 'server-relay'
+                            ? 'Uploaded via secure server relay to Cloudflare R2'
+                            : 'Uploaded directly to Cloudflare R2'
+                          : r2Configured === false
+                          ? 'Cloudflare R2 not configured yet — external link works now'
+                          : 'Android .apk package • Max 250MB • Auto server relay if CORS blocks PUT'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 shrink-0">
+                    <label
+                      className={`cursor-pointer bg-white/10 hover:bg-ios-cyan hover:text-black border border-white/15 text-white px-4 py-2.5 rounded-xl text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all active:scale-95 ${
+                        uploadingApk ? 'opacity-60 pointer-events-none' : ''
+                      }`}
+                    >
+                      <span className="material-symbols-outlined text-base">
+                        {uploadingApk ? 'hourglass_top' : 'upload_file'}
+                      </span>
+                      {uploadingApk ? `${apkProgress}%` : apkStorageKey ? 'Replace APK' : 'Upload APK'}
+                      <input
+                        type="file"
+                        accept=".apk,application/vnd.android.package-archive"
+                        onChange={handleApkFileChange}
+                        disabled={uploadingApk}
+                        className="hidden"
+                      />
+                    </label>
+
+                    {apkStorageKey && (
+                      <button
+                        type="button"
+                        onClick={handleRemoveApk}
+                        className="px-3 py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-[10px] font-black uppercase tracking-wider text-rose-200 transition-colors"
+                        title="Remove uploaded APK"
+                      >
+                        Remove
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {uploadingApk && (
+                  <div className="h-2 w-full bg-white/5 rounded-full overflow-hidden border border-white/10">
+                    <div
+                      className="h-full bg-gradient-to-r from-ios-blue via-ios-cyan to-white transition-all duration-200 rounded-full"
+                      style={{ width: `${apkProgress}%` }}
+                    />
+                  </div>
+                )}
+
+                {apkUploadError && !uploadingApk && (
+                  <div className="rounded-xl bg-rose-500/15 border border-rose-500/40 px-3.5 py-3 text-[11px] font-bold text-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-start gap-2 min-w-0">
+                      <span className="material-symbols-outlined text-base shrink-0 mt-0.5">error</span>
+                      <span className="break-words">{apkUploadError}</span>
+                    </div>
+                    {lastApkFile && (
+                      <button
+                        type="button"
+                        onClick={() => void runApkUpload(lastApkFile)}
+                        className="px-3.5 py-2 rounded-xl bg-white text-black hover:bg-ios-cyan text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 shrink-0 transition-colors self-start sm:self-center"
+                      >
+                        <span className="material-symbols-outlined text-sm">refresh</span>
+                        Retry
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* App Icon File Upload + Presets */}
@@ -600,10 +935,7 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
                   {iconImage && (
                     <button
                       type="button"
-                      onClick={() => {
-                        setIconImage('');
-                        setIconFileName('');
-                      }}
+                      onClick={handleRemoveIcon}
                       className="px-3 py-2.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-[10px] font-black uppercase tracking-wider text-rose-200 transition-colors"
                       title="Remove uploaded image"
                     >
@@ -785,40 +1117,84 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
               />
             </div>
 
-            {/* Reset Defaults */}
-            <div className="flex items-center gap-2 self-end md:self-auto">
-              {!confirmReset ? (
+            {/* Actions: One-Time Cloud Migration & Reset Defaults */}
+            <div className="flex flex-wrap items-center gap-2 self-end md:self-auto">
+              {!firestoreHasApps && !migrationCompleted && (
                 <button
                   type="button"
-                  onClick={() => setConfirmReset(true)}
-                  className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-black uppercase tracking-wider text-white/50 hover:text-white transition-all flex items-center gap-1.5"
+                  disabled={migrating}
+                  onClick={async () => {
+                    setManageError('');
+                    setManageMessage('');
+                    setMigrating(true);
+                    const result = await onMigrateToFirestore();
+                    setMigrating(false);
+                    if (!result.ok) {
+                      setManageError(result.error || 'Failed to sync apps to Firestore.');
+                      return;
+                    }
+                    setManageMessage(
+                      `Synced ${result.count ?? 0} existing apps to permanent Firestore storage.`
+                    );
+                  }}
+                  className="px-3.5 py-2 rounded-xl bg-ios-cyan/15 hover:bg-ios-cyan/25 border border-ios-cyan/40 text-[10px] font-black uppercase tracking-wider text-ios-cyan transition-all flex items-center gap-1.5 disabled:opacity-60"
                 >
-                  <span className="material-symbols-outlined text-sm">restart_alt</span>
-                  Restore Defaults
+                  <span className="material-symbols-outlined text-sm">
+                    {migrating ? 'hourglass_top' : 'cloud_sync'}
+                  </span>
+                  {migrating ? 'Syncing...' : 'Sync Apps to Cloud'}
                 </button>
-              ) : (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      await onResetDefaults();
-                      setConfirmReset(false);
-                    }}
-                    className="px-3.5 py-2 rounded-xl bg-ios-cyan text-black text-[10px] font-black uppercase tracking-wider"
-                  >
-                    Confirm Restore
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setConfirmReset(false)}
-                    className="px-3 py-2 rounded-xl bg-white/10 text-white text-[10px] font-black uppercase tracking-wider"
-                  >
-                    Cancel
-                  </button>
-                </div>
               )}
+
+              {!firestoreHasApps &&
+                (!confirmReset ? (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmReset(true)}
+                    className="px-3.5 py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-[10px] font-black uppercase tracking-wider text-white/50 hover:text-white transition-all flex items-center gap-1.5"
+                  >
+                    <span className="material-symbols-outlined text-sm">restart_alt</span>
+                    Restore Defaults
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        setManageError('');
+                        const res = await onResetDefaults();
+                        if (!res.ok && res.error) setManageError(res.error);
+                        setConfirmReset(false);
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-ios-cyan text-black text-[10px] font-black uppercase tracking-wider"
+                    >
+                      Confirm Restore
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmReset(false)}
+                      className="px-3 py-2 rounded-xl bg-white/10 text-white text-[10px] font-black uppercase tracking-wider"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ))}
             </div>
           </div>
+
+          {manageError && (
+            <div className="rounded-xl bg-rose-500/15 border border-rose-500/40 px-4 py-3 text-xs font-bold text-rose-200 flex items-center gap-2">
+              <span className="material-symbols-outlined text-base">error</span>
+              {manageError}
+            </div>
+          )}
+
+          {manageMessage && (
+            <div className="rounded-xl bg-emerald-500/15 border border-emerald-400/40 px-4 py-3 text-xs font-bold text-emerald-200 flex items-center gap-2">
+              <span className="material-symbols-outlined text-base text-emerald-300">check_circle</span>
+              {manageMessage}
+            </div>
+          )}
 
           {/* Filter Pills */}
           <div className="flex flex-wrap items-center gap-2">
@@ -889,10 +1265,14 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
                           type="button"
                           disabled={busyId === app.id}
                           onClick={async () => {
+                            setManageError('');
                             setBusyId(app.id);
-                            await onDeleteApp(app.id);
+                            const res = await onDeleteApp(app.id);
                             setBusyId(null);
                             setConfirmDeleteId(null);
+                            if (!res.ok && res.error) {
+                              setManageError(res.error);
+                            }
                           }}
                           className="px-3 py-2 rounded-xl bg-rose-500 text-white text-[10px] font-black uppercase tracking-wider hover:bg-rose-600 transition-colors disabled:opacity-60"
                         >
