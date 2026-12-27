@@ -17,6 +17,7 @@ import Footer from './components/Footer';
 import DownloadPage from './components/DownloadPage';
 import Header from './components/Header';
 import RecordAppPage from './components/RecordAppPage';
+import OfflineIndicator from './components/OfflineIndicator';
 
 const APPS_PER_PAGE = 8;
 
@@ -834,6 +835,7 @@ function App() {
 
       {/* Mobile Sticky Bottom Adaptive AdMob Banner */}
       {!isRecordAppOpen && <AdBanner type="mobile-anchor" placement="mobile-anchor" />}
+      <OfflineIndicator />
     </div>
   );
 }

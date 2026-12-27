@@ -1,5 +1,5 @@
-
 import React from 'react';
+import PWAInstallButton from './PWAInstallButton';
 
 const SamsungLogo: React.FC<{ className?: string, text: string }> = ({ className = "", text }) => {
   return (
@@ -52,6 +52,7 @@ const Header: React.FC<HeaderProps> = ({
 
         {/* Actions - Opposite the logo */}
         <div className="flex items-center gap-2 md:gap-3">
+          <PWAInstallButton />
           <button
             type="button"
             onClick={onOpenRecordApp}
