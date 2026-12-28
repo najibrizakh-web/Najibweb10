@@ -162,6 +162,79 @@
       },
       "required": ["completed", "migratedCount", "migratedBy", "migratedAt"],
       "additionalProperties": false
+    },
+    "PromoBanner": {
+      "title": "PromoBanner",
+      "description": "A slide displayed in the unlimited auto-scrolling Trending today banner stack.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique document ID matching the Firestore path parameter.",
+          "minLength": 1,
+          "maxLength": 120,
+          "pattern": "^[A-Za-z0-9_-]{1,120}$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Short headline displayed on the banner.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "subtitle": {
+          "type": "string",
+          "description": "Supporting tagline displayed below the headline.",
+          "maxLength": 300
+        },
+        "badge": {
+          "type": "string",
+          "description": "Optional label badge (e.g. SPONSORED, FEATURED, NEW).",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "image": {
+          "type": "string",
+          "description": "Public HTTPS URL, local /uploads/ path, or bundled /assets/ path for the product image.",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "imageStorageKey": {
+          "type": "string",
+          "description": "Optional Cloudflare R2 object key for cleanup when deleted.",
+          "maxLength": 200,
+          "pattern": "^icons/[A-Za-z0-9._-]+$"
+        },
+        "href": {
+          "type": "string",
+          "description": "Optional destination HTTPS link when the banner is tapped.",
+          "maxLength": 1000,
+          "pattern": "^https?://.+"
+        },
+        "sortOrder": {
+          "type": "number",
+          "description": "Descending display order value.",
+          "minimum": 0,
+          "maximum": 9999999999999
+        },
+        "createdBy": {
+          "type": "string",
+          "description": "Firebase Auth UID of the verified owner who created the banner.",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the banner was created (immutable)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the banner was last updated."
+        }
+      },
+      "required": ["id", "title", "image", "sortOrder", "createdBy", "createdAt", "updatedAt"],
+      "additionalProperties": false
     }
   },
   "firestore": {
@@ -170,6 +243,12 @@
         "$ref": "#/entities/AppItem"
       },
       "description": "Publicly readable catalog of apps and APKs; write access strictly limited to the verified site owner."
+    },
+    "/promo_banners/{bannerId}": {
+      "schema": {
+        "$ref": "#/entities/PromoBanner"
+      },
+      "description": "Publicly readable promotional banner stack; write access strictly limited to the verified site owner."
     },
     "/system_config/migration_meta": {
       "schema": {

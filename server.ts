@@ -15,6 +15,7 @@ import {
   UploadPartCommand,
 } from '@aws-sdk/client-s3';
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
+import { GoogleGenAI } from '@google/genai';
 import type { AppItem, Category } from './src/types.ts';
 import { DEFAULT_APPS } from './src/constants.ts';
 
@@ -965,6 +966,241 @@ async function startServer() {
       res.json({ apps: DEFAULT_APPS });
     } catch {
       res.status(500).json({ error: 'Failed to restore default apps' });
+    }
+  });
+
+  // --- Server-side Gemini AI Assistant (GEMINI_API_KEY stays strictly on server) ---
+  function getGeminiClient(): GoogleGenAI | null {
+    const key = process.env.GEMINI_API_KEY?.trim();
+    if (!key) return null;
+    return new GoogleGenAI({
+      apiKey: key,
+      httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
+    });
+  }
+
+  // Admin Protected: Generate promo banner title, subtitle, and badge from a product image
+  app.post('/api/ai/banner-copy', requireAdmin, async (req: Request, res: Response) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured in Settings > Secrets.',
+      });
+      return;
+    }
+
+    try {
+      const { dataUrl, imageUrl, hint } = req.body ?? {};
+      let mimeType = '';
+      let base64Data = '';
+
+      if (typeof dataUrl === 'string' && dataUrl.length > 0) {
+        const match = /^data:(image\/(?:png|jpeg|jpg|webp|gif));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+        if (!match) {
+          res.status(400).json({ error: 'Unsupported image format. Use PNG, JPG, WEBP, or GIF.' });
+          return;
+        }
+        mimeType = match[1] === 'image/jpg' ? 'image/jpeg' : match[1];
+        base64Data = match[2];
+        const estimatedBytes = Math.floor((base64Data.length * 3) / 4);
+        if (estimatedBytes > MAX_ICON_BYTES) {
+          res.status(413).json({ error: 'Image must be 5 MB or smaller.' });
+          return;
+        }
+      } else if (typeof imageUrl === 'string' && /^\/(uploads|assets)\/[A-Za-z0-9._/-]+$/.test(imageUrl) && !imageUrl.includes('..')) {
+        const filePath = imageUrl.startsWith('/uploads/')
+          ? path.join(UPLOADS_DIR, path.basename(imageUrl))
+          : path.join(PROJECT_ROOT, 'public', imageUrl.slice(1));
+        const buf = await fs.readFile(filePath);
+        if (buf.length > MAX_ICON_BYTES) {
+          res.status(413).json({ error: 'Image must be 5 MB or smaller.' });
+          return;
+        }
+        const ext = path.extname(filePath).toLowerCase();
+        mimeType =
+          ext === '.png'
+            ? 'image/png'
+            : ext === '.webp'
+            ? 'image/webp'
+            : ext === '.gif'
+            ? 'image/gif'
+            : 'image/jpeg';
+        base64Data = buf.toString('base64');
+      } else {
+        res.status(400).json({ error: 'Please upload a product image first before generating with AI.' });
+        return;
+      }
+
+      const cleanHint = typeof hint === 'string' ? hint.trim().slice(0, 200) : '';
+      const prompt = [
+        'Inspect this product photo carefully and write concise, attractive marketplace banner copy.',
+        'Keep the title short (3-6 words), punchy, and accurate to what is visible in the photo.',
+        'Keep the subtitle to 1 short line (6-12 words) highlighting the key style, features, or material.',
+        'Pick a short uppercase badge (1 word, e.g. SPONSORED, FEATURED, NEW, HOT).',
+        'Do not invent prices, fake discounts, or brand names not visible in the image.',
+        cleanHint ? `Owner hint: ${cleanHint}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: [
+          {
+            type: 'image',
+            mime_type: mimeType,
+            data: base64Data,
+          },
+          {
+            type: 'text',
+            text: prompt,
+          },
+        ],
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              title: { type: 'string', description: 'Short punchy banner headline (3-6 words).' },
+              subtitle: { type: 'string', description: 'One concise tagline describing the product.' },
+              badge: { type: 'string', description: 'Short uppercase label such as SPONSORED, FEATURED, or NEW.' },
+            },
+            required: ['title', 'subtitle', 'badge'],
+          },
+        },
+      });
+
+      const rawText = interaction.output_text?.trim() || '';
+      const parsed = JSON.parse(rawText);
+      res.json({
+        title: String(parsed.title || '').trim().slice(0, 120),
+        subtitle: String(parsed.subtitle || '').trim().slice(0, 300),
+        badge: String(parsed.badge || 'SPONSORED').trim().slice(0, 30).toUpperCase(),
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'AI banner copy generation failed.';
+      console.error('[ai/banner-copy]', message);
+      res.status(502).json({ error: message });
+    }
+  });
+
+  // Admin Protected: Look up live Google Play Store app details via Gemini + Google Search grounding
+  app.post('/api/ai/playstore-info', requireAdmin, async (req: Request, res: Response) => {
+    const ai = getGeminiClient();
+    if (!ai) {
+      res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured in Settings > Secrets.',
+      });
+      return;
+    }
+
+    const { url } = req.body ?? {};
+    const rawUrl = typeof url === 'string' ? url.trim() : '';
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(rawUrl);
+    } catch {
+      res.status(400).json({ error: 'Please paste a valid Google Play Store link.' });
+      return;
+    }
+
+    if (
+      parsedUrl.protocol !== 'https:' ||
+      !/(^|\.)play\.google\.com$/i.test(parsedUrl.hostname)
+    ) {
+      res.status(400).json({ error: 'Link must be from https://play.google.com/store/apps/...' });
+      return;
+    }
+
+    const packageId = parsedUrl.searchParams.get('id')?.trim() || '';
+    if (!packageId || !/^[A-Za-z0-9._-]+$/.test(packageId)) {
+      res.status(400).json({ error: 'Could not find a valid app package id (?id=...) in that Play Store link.' });
+      return;
+    }
+
+    try {
+      const canonicalPlayUrl = `https://play.google.com/store/apps/details?id=${encodeURIComponent(packageId)}`;
+      const prompt = [
+        `Search the web for the official Android app with Google Play package ID "${packageId}" (${canonicalPlayUrl}).`,
+        'Return accurate, real details found in search results:',
+        '- name: official app name',
+        '- category: pick the single closest marketplace category from ONLY: AI, Security, Gaming, Earning, Iconic',
+        '- version: latest Android version string if found (e.g. "2.4.1"), else empty string',
+        '- size: Android APK/app size formatted cleanly (e.g. "48 MB"), else empty string',
+        '- downloads: Google Play install count label (e.g. "10M+", "500K+"), else empty string',
+        '- rating: star rating number between 1.0 and 5.0 (default 4.5 if unavailable)',
+        '- description: concise 2-3 sentence summary of what the app does (plain text, no markdown)',
+        '- icon: one fitting Google Material Symbols Rounded name (e.g. psychology, shield_lock, sports_esports, payments, apps, auto_awesome)',
+      ].join('\n');
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-helium',
+        input: prompt,
+        tools: [{ type: 'google_search' }],
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              name: { type: 'string' },
+              category: { type: 'string', enum: ['AI', 'Security', 'Gaming', 'Earning', 'Iconic'] },
+              version: { type: 'string' },
+              size: { type: 'string' },
+              downloads: { type: 'string' },
+              rating: { type: 'number' },
+              description: { type: 'string' },
+              icon: { type: 'string' },
+            },
+            required: ['name', 'category', 'version', 'size', 'downloads', 'rating', 'description', 'icon'],
+          },
+        },
+      });
+
+      const rawText = interaction.output_text?.trim() || '{}';
+      const parsed = JSON.parse(rawText);
+
+      const sources: Array<{ url: string; title?: string }> = [];
+      for (const step of interaction.steps ?? []) {
+        if (step.type === 'model_output') {
+          for (const block of step.content ?? []) {
+            if (block.type === 'text') {
+              for (const ann of block.annotations ?? []) {
+                if (ann.type === 'url_citation' && ann.url) {
+                  if (!sources.some((s) => s.url === ann.url)) {
+                    sources.push({ url: ann.url, title: ann.title });
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
+      const category = VALID_CATEGORIES.has(parsed.category) ? parsed.category : 'Iconic';
+      const ratingNum = Math.min(5, Math.max(1, Number(parsed.rating) || 4.5));
+
+      res.json({
+        data: {
+          name: String(parsed.name || packageId).trim().slice(0, 100),
+          category,
+          version: String(parsed.version || '').trim().slice(0, 40),
+          size: String(parsed.size || '').trim().slice(0, 40),
+          downloads: String(parsed.downloads || '').trim().slice(0, 40),
+          rating: Number(ratingNum.toFixed(1)),
+          description: String(parsed.description || '').trim().slice(0, 1500),
+          icon: String(parsed.icon || 'apps').trim().toLowerCase().replace(/[^a-z0-9_]/g, '').slice(0, 40) || 'apps',
+          downloadUrl: canonicalPlayUrl,
+        },
+        sources: sources.slice(0, 5),
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to fetch Play Store app details.';
+      console.error('[ai/playstore-info]', message);
+      res.status(502).json({ error: message });
     }
   });
 

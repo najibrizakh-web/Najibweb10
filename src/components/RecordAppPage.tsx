@@ -1,8 +1,13 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { AppItem, Category } from '../types';
+import { PromoSlide } from '../config/promoSlides';
+import BannerManagerPanel from './BannerManagerPanel';
 
 interface RecordAppPageProps {
   apps: AppItem[];
+  banners: PromoSlide[];
+  bannersFromCloud: boolean;
+  adminToken: string | null;
   isAuthenticated: boolean;
   isCloudOwner: boolean;
   cloudAuthBusy: boolean;
@@ -28,6 +33,9 @@ interface RecordAppPageProps {
   }>;
   onDeleteStorageObject: (key: string) => Promise<void>;
   onDeleteApp: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  onAddBanner: (input: Omit<PromoSlide, 'id'>) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteBanner: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  onSeedBanners: (slides: PromoSlide[]) => Promise<{ ok: boolean; count?: number; error?: string }>;
   onMigrateToFirestore: () => Promise<{ ok: boolean; count?: number; error?: string }>;
   onResetDefaults: () => Promise<{ ok: boolean; error?: string }>;
   onSelectApp: (app: AppItem) => void;
@@ -68,6 +76,9 @@ const GRADIENT_PRESETS = [
 
 const RecordAppPage: React.FC<RecordAppPageProps> = ({
   apps,
+  banners,
+  bannersFromCloud,
+  adminToken,
   isAuthenticated,
   isCloudOwner,
   cloudAuthBusy,
@@ -83,6 +94,9 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
   onUploadApk,
   onDeleteStorageObject,
   onDeleteApp,
+  onAddBanner,
+  onDeleteBanner,
+  onSeedBanners,
   onMigrateToFirestore,
   onResetDefaults,
   onSelectApp,
@@ -99,7 +113,7 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
   const [backendAvailable, setBackendAvailable] = useState<boolean | null>(null);
 
   // Dashboard State
-  const [activeTab, setActiveTab] = useState<'add' | 'manage'>('add');
+  const [activeTab, setActiveTab] = useState<'add' | 'banners' | 'manage'>('add');
   const [submitting, setSubmitting] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [cloudNotice, setCloudNotice] = useState('');
@@ -132,6 +146,13 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
   const [description, setDescription] = useState('');
   const [formError, setFormError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
+
+  // AI Play Store Auto-Fill State
+  const [playUrl, setPlayUrl] = useState('');
+  const [aiPlayBusy, setAiPlayBusy] = useState(false);
+  const [aiPlayError, setAiPlayError] = useState('');
+  const [aiPlaySuccess, setAiPlaySuccess] = useState('');
+  const [aiPlaySources, setAiPlaySources] = useState<Array<{ url: string; title?: string }>>([]);
 
   // Manage List State
   const [searchQuery, setSearchQuery] = useState('');
@@ -298,6 +319,89 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
     setIconImage('');
     setIconStorageKey('');
     setIconFileName('');
+    setPlayUrl('');
+    setAiPlaySuccess('');
+    setAiPlayError('');
+    setAiPlaySources([]);
+  };
+
+  const handleFetchPlayStore = async () => {
+    setAiPlayError('');
+    setAiPlaySuccess('');
+    setAiPlaySources([]);
+
+    if (!adminToken) {
+      setAiPlayError(
+        'AI Play Store lookup requires backend password login (open via AI Studio or your Node server with GEMINI_API_KEY).'
+      );
+      return;
+    }
+
+    const trimmed = playUrl.trim();
+    if (!trimmed) {
+      setAiPlayError('Paste a Google Play Store link first (https://play.google.com/store/apps/details?id=...).');
+      return;
+    }
+
+    setAiPlayBusy(true);
+    try {
+      const res = await fetch('/api/ai/playstore-info', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${adminToken}`,
+        },
+        body: JSON.stringify({ url: trimmed }),
+      });
+      const ct = res.headers.get('content-type') || '';
+      if (!ct.includes('application/json')) {
+        setAiPlayError('AI endpoint requires the Express backend server (/api).');
+        return;
+      }
+      const payload = await res.json();
+      if (!res.ok || !payload.data) {
+        setAiPlayError(payload.error || 'Could not fetch app details from that Play Store link.');
+        return;
+      }
+
+      const info = payload.data as {
+        name?: string;
+        category?: Exclude<Category, 'All'>;
+        version?: string;
+        size?: string;
+        downloads?: string;
+        rating?: number;
+        description?: string;
+        icon?: string;
+        downloadUrl?: string;
+      };
+
+      if (info.name) setName(info.name);
+      if (info.category && APP_CATEGORIES.includes(info.category)) setCategory(info.category);
+      if (info.version) setVersion(info.version);
+      if (info.size) setSize(info.size);
+      if (info.downloads) setDownloads(info.downloads);
+      if (typeof info.rating === 'number' && Number.isFinite(info.rating)) {
+        setRating(info.rating.toFixed(1));
+      }
+      if (info.description) setDescription(info.description);
+      if (info.icon) setIcon(info.icon);
+      if (info.downloadUrl) {
+        setDownloadUrl(info.downloadUrl);
+        setApkStorageKey('');
+        setApkFileName('');
+      }
+      if (Array.isArray(payload.sources)) {
+        setAiPlaySources(payload.sources);
+      }
+      setAiPlaySuccess(
+        `Filled details for "${info.name || 'app'}" from Google Search — review and tap Publish App!`
+      );
+    } catch {
+      setAiPlayError('Network error while searching Play Store info with AI.');
+    } finally {
+      setAiPlayBusy(false);
+    }
   };
 
   const handleIconFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -669,11 +773,11 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
         </div>
 
         {/* Mode Switcher */}
-        <div className="liquid-glass inline-flex p-1.5 rounded-2xl border border-white/10 self-start sm:self-auto">
+        <div className="liquid-glass inline-flex flex-wrap p-1.5 rounded-2xl border border-white/10 self-start sm:self-auto gap-1">
           <button
             type="button"
             onClick={() => setActiveTab('add')}
-            className={`px-4 md:px-6 py-2.5 rounded-xl text-[10px] md:text-xs font-black uppercase tracking-[0.15em] flex items-center gap-2 transition-all ${
+            className={`px-3.5 md:px-5 py-2.5 rounded-xl text-[10px] md:text-xs font-black uppercase tracking-[0.15em] flex items-center gap-1.5 transition-all ${
               activeTab === 'add'
                 ? 'bg-white text-black shadow-lg'
                 : 'text-white/60 hover:text-white'
@@ -684,8 +788,20 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab('banners')}
+            className={`px-3.5 md:px-5 py-2.5 rounded-xl text-[10px] md:text-xs font-black uppercase tracking-[0.15em] flex items-center gap-1.5 transition-all ${
+              activeTab === 'banners'
+                ? 'bg-white text-black shadow-lg'
+                : 'text-white/60 hover:text-white'
+            }`}
+          >
+            <span className="material-symbols-outlined text-base">view_carousel</span>
+            Banners ({banners.length})
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('manage')}
-            className={`px-4 md:px-6 py-2.5 rounded-xl text-[10px] md:text-xs font-black uppercase tracking-[0.15em] flex items-center gap-2 transition-all ${
+            className={`px-3.5 md:px-5 py-2.5 rounded-xl text-[10px] md:text-xs font-black uppercase tracking-[0.15em] flex items-center gap-1.5 transition-all ${
               activeTab === 'manage'
                 ? 'bg-white text-black shadow-lg'
                 : 'text-white/60 hover:text-white'
@@ -740,6 +856,77 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
                 </button>
               </div>
             )}
+
+            {/* AI Play Store Link Auto-Fill */}
+            <div className="rounded-2xl bg-ios-cyan/[0.06] border border-ios-cyan/25 p-4 flex flex-col gap-3">
+              <div className="flex items-center gap-2">
+                <span className="material-symbols-outlined text-lg text-ios-cyan">auto_awesome</span>
+                <div>
+                  <h4 className="text-xs font-black uppercase tracking-wider text-white">
+                    AI Play Store Auto-Fill
+                  </h4>
+                  <p className="text-[10px] text-white/50 font-medium">
+                    Paste a Google Play link and AI will search live details (size MB, downloads, version, rating, description).
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="url"
+                  value={playUrl}
+                  onChange={(e) => setPlayUrl(e.target.value)}
+                  placeholder="https://play.google.com/store/apps/details?id=..."
+                  className="flex-1 rounded-xl bg-black/30 border border-white/15 focus:border-ios-cyan/60 focus:outline-none px-3.5 py-2.5 text-xs font-bold text-white placeholder:text-white/30"
+                />
+                <button
+                  type="button"
+                  disabled={aiPlayBusy}
+                  onClick={handleFetchPlayStore}
+                  className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-ios-blue to-ios-cyan text-white font-black text-[10px] uppercase tracking-[0.16em] flex items-center justify-center gap-1.5 hover:scale-[1.01] active:scale-95 transition-all shrink-0 disabled:opacity-50"
+                >
+                  <span className="material-symbols-outlined text-base">
+                    {aiPlayBusy ? 'hourglass_top' : 'travel_explore'}
+                  </span>
+                  {aiPlayBusy ? 'Searching...' : 'Fetch with AI'}
+                </button>
+              </div>
+
+              {aiPlayError && (
+                <p className="text-[11px] font-bold text-rose-200 flex items-start gap-1.5">
+                  <span className="material-symbols-outlined text-sm mt-0.5 shrink-0">error</span>
+                  <span>{aiPlayError}</span>
+                </p>
+              )}
+
+              {aiPlaySuccess && (
+                <p className="text-[11px] font-bold text-emerald-200 flex items-start gap-1.5">
+                  <span className="material-symbols-outlined text-sm mt-0.5 shrink-0 text-emerald-300">
+                    check_circle
+                  </span>
+                  <span>{aiPlaySuccess}</span>
+                </p>
+              )}
+
+              {aiPlaySources.length > 0 && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-white/10">
+                  <span className="text-[9px] font-black uppercase tracking-widest text-white/40 mr-1">
+                    Sources:
+                  </span>
+                  {aiPlaySources.map((src) => (
+                    <a
+                      key={src.url}
+                      href={src.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-[10px] font-bold text-ios-cyan hover:text-white underline underline-offset-2 truncate max-w-[200px]"
+                    >
+                      {src.title || src.url.replace(/^https?:\/\//, '')}
+                    </a>
+                  ))}
+                </div>
+              )}
+            </div>
 
             {/* Name & Category */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
@@ -1157,6 +1344,18 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
             </div>
           </div>
         </div>
+      ) : activeTab === 'banners' ? (
+        <BannerManagerPanel
+          banners={banners}
+          bannersFromCloud={bannersFromCloud}
+          isCloudOwner={isCloudOwner}
+          adminToken={adminToken}
+          onUploadImage={onUploadIcon}
+          onAddBanner={onAddBanner}
+          onDeleteBanner={onDeleteBanner}
+          onSeedBanners={onSeedBanners}
+          onDeleteStorageObject={onDeleteStorageObject}
+        />
       ) : (
         /* Manage / Remove Apps Panel */
         <div className="liquid-glass rounded-[2rem] p-5 md:p-8 border border-white/15 flex flex-col gap-6">

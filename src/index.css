@@ -151,3 +151,12 @@ body {
 .animate-shimmer {
   animation: shimmer 2.4s infinite ease-in-out;
 }
+
+@keyframes promoProgress {
+  from {
+    width: 0%;
+  }
+  to {
+    width: 100%;
+  }
+}

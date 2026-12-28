@@ -10,16 +10,23 @@ import {
   fetchAppsFromFirestore,
   migrateAppsToFirestore,
 } from './lib/appsRepository';
+import {
+  createBannerInFirestore,
+  deleteBannerFromFirestore,
+  fetchBannersFromFirestore,
+  seedStarterBannersInFirestore,
+} from './lib/bannersRepository';
+import { PROMO_SLIDES, PromoSlide } from './config/promoSlides';
 import Navbar from './components/Navbar';
 import AppCard from './components/AppCard';
 import AdBanner from './components/AdBanner';
-import Footer from './components/Footer';
 import DownloadPage from './components/DownloadPage';
 import Header from './components/Header';
 import RecordAppPage from './components/RecordAppPage';
 import OfflineIndicator from './components/OfflineIndicator';
+import SearchAndPromo from './components/SearchAndPromo';
 
-const APPS_PER_PAGE = 8;
+const APPS_PER_PAGE = 12;
 
 function extractFriendlyError(err: unknown, fallback: string): string {
   if (!(err instanceof Error)) return fallback;
@@ -42,9 +49,12 @@ function extractFriendlyError(err: unknown, fallback: string): string {
 
 function App() {
   const [apps, setApps] = useState<AppItem[]>(APPS);
+  const [banners, setBanners] = useState<PromoSlide[]>(PROMO_SLIDES);
+  const [bannersFromCloud, setBannersFromCloud] = useState(false);
   const [firestoreHasApps, setFirestoreHasApps] = useState(false);
   const [migrationCompleted, setMigrationCompleted] = useState(false);
   const [activeCategory, setActiveCategory] = useState<Category>('All');
+  const [searchQuery, setSearchQuery] = useState('');
   const [transparencyMode, setTransparencyMode] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
   const [selectedApp, setSelectedApp] = useState<AppItem | null>(null);
@@ -131,9 +141,25 @@ function App() {
     setApps(APPS);
   }, []);
 
+  const loadBanners = useCallback(async () => {
+    try {
+      const cloudBanners = await fetchBannersFromFirestore();
+      if (cloudBanners.length > 0) {
+        setBanners(cloudBanners);
+        setBannersFromCloud(true);
+        return;
+      }
+      setBannersFromCloud(false);
+    } catch {
+      setBannersFromCloud(false);
+    }
+    setBanners(PROMO_SLIDES);
+  }, []);
+
   useEffect(() => {
     void loadCatalog();
-  }, [loadCatalog]);
+    void loadBanners();
+  }, [loadCatalog, loadBanners]);
 
   // Verify active in-memory admin session if present
   useEffect(() => {
@@ -156,10 +182,18 @@ function App() {
   }, [adminToken]);
 
   const filteredApps = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
     return apps.filter((app) => {
-      return activeCategory === 'All' || app.category === activeCategory;
+      const matchesCategory = activeCategory === 'All' || app.category === activeCategory;
+      if (!matchesCategory) return false;
+      if (!q) return true;
+      return (
+        app.name.toLowerCase().includes(q) ||
+        app.category.toLowerCase().includes(q) ||
+        (app.description || '').toLowerCase().includes(q)
+      );
     });
-  }, [apps, activeCategory]);
+  }, [apps, activeCategory, searchQuery]);
 
   const totalPages = Math.ceil(filteredApps.length / APPS_PER_PAGE);
 
@@ -170,7 +204,7 @@ function App() {
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [activeCategory]);
+  }, [activeCategory, searchQuery]);
 
   useEffect(() => {
     if (currentPage > 1 && currentPage > totalPages) {
@@ -209,6 +243,14 @@ function App() {
   };
 
   const handleGoHome = () => {
+    setSelectedApp(null);
+    setIsRecordAppOpen(false);
+    setSearchQuery('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleCategoryChange = (category: Category) => {
+    setActiveCategory(category);
     setSelectedApp(null);
     setIsRecordAppOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -619,6 +661,66 @@ function App() {
     }
   };
 
+  const handleAddBanner = async (
+    input: Omit<PromoSlide, 'id'>
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isCloudOwner) {
+      return {
+        ok: false,
+        error: 'Click "Verify Cloud" above to sign in with your owner Google account before saving banners.',
+      };
+    }
+    try {
+      const created = await createBannerInFirestore(input);
+      setBanners((prev) => (bannersFromCloud ? [created, ...prev] : [created]));
+      setBannersFromCloud(true);
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: extractFriendlyError(err, 'Failed to save banner to Firestore.') };
+    }
+  };
+
+  const handleDeleteBanner = async (id: string): Promise<{ ok: boolean; error?: string }> => {
+    if (!isCloudOwner) {
+      return {
+        ok: false,
+        error: 'Click "Verify Cloud" above to sign in with your owner Google account before removing banners.',
+      };
+    }
+    try {
+      await deleteBannerFromFirestore(id);
+      setBanners((prev) => {
+        const next = prev.filter((item) => item.id !== id);
+        if (next.length === 0) {
+          setBannersFromCloud(false);
+          return PROMO_SLIDES;
+        }
+        return next;
+      });
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: extractFriendlyError(err, 'Failed to remove banner from Firestore.') };
+    }
+  };
+
+  const handleSeedBanners = async (
+    slides: PromoSlide[]
+  ): Promise<{ ok: boolean; count?: number; error?: string }> => {
+    if (!isCloudOwner) {
+      return {
+        ok: false,
+        error: 'Click "Verify Cloud" above before saving starter slides to Firestore.',
+      };
+    }
+    try {
+      const count = await seedStarterBannersInFirestore(slides);
+      await loadBanners();
+      return { ok: true, count };
+    } catch (err) {
+      return { ok: false, error: extractFriendlyError(err, 'Failed to save starter banners to Firestore.') };
+    }
+  };
+
   const handleMigrateToFirestore = async (): Promise<{ ok: boolean; count?: number; error?: string }> => {
     if (!isCloudOwner) {
       return {
@@ -701,32 +803,34 @@ function App() {
         onGoHome={handleGoHome}
       />
 
-      {/* Category Menu - Placed ABOVE the top ad card */}
+      {/* Search Bar & Trending/Sponsored Promo Card Box (replaces old top category menu) */}
       {!selectedApp && !isRecordAppOpen && (
-        <header className="px-4 lg:px-20 max-w-[1500px] mx-auto w-full relative z-30 pt-2 md:pt-6">
-          <div className="flex flex-col items-center animate-entry">
-            <Navbar 
-              activeCategory={activeCategory} 
-              onCategoryChange={setActiveCategory} 
-            />
-          </div>
-        </header>
+        <div className="w-full relative z-30 pt-4 pb-6 md:pt-7 md:pb-10">
+          <SearchAndPromo
+            searchQuery={searchQuery}
+            onSearchChange={setSearchQuery}
+            slides={banners}
+          />
+        </div>
       )}
 
-      {/* Top Banner Ad Slot - Below the menu */}
-      {!isRecordAppOpen && (
-        <div className="max-w-[1500px] mx-auto w-full px-4 lg:px-20 pt-2 pb-6 md:pt-4 md:pb-12 z-10">
+      {/* Keep header AdBanner on Download detail page */}
+      {selectedApp && !isRecordAppOpen && (
+        <div className="max-w-[1500px] mx-auto w-full px-4 lg:px-20 pt-4 pb-6 md:pt-6 md:pb-10 z-10">
           <AdBanner type="header" placement="header" className="mx-auto" />
         </div>
       )}
 
       {/* Main Layout Grid */}
-      <div className={`max-w-[1500px] mx-auto w-full px-4 lg:px-20 grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-8 md:gap-12 relative z-10 ${isRecordAppOpen ? 'pt-8 md:pt-12' : ''} pb-16 md:pb-24`}>
+      <div className={`max-w-[1500px] mx-auto w-full px-4 lg:px-20 grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-8 md:gap-12 relative z-10 ${isRecordAppOpen ? 'pt-8 md:pt-12' : ''} pb-12 md:pb-20`}>
         
         <main className="flex-1 min-w-0">
           {isRecordAppOpen ? (
             <RecordAppPage
               apps={apps}
+              banners={banners}
+              bannersFromCloud={bannersFromCloud}
+              adminToken={adminToken}
               isAuthenticated={isAdminUnlocked}
               isCloudOwner={isCloudOwner}
               cloudAuthBusy={cloudAuthBusy}
@@ -742,6 +846,9 @@ function App() {
               onUploadApk={handleUploadApk}
               onDeleteStorageObject={handleDeleteStorageObject}
               onDeleteApp={handleDeleteApp}
+              onAddBanner={handleAddBanner}
+              onDeleteBanner={handleDeleteBanner}
+              onSeedBanners={handleSeedBanners}
               onMigrateToFirestore={handleMigrateToFirestore}
               onResetDefaults={handleResetDefaults}
               onSelectApp={handleGetApp}
@@ -760,8 +867,12 @@ function App() {
               <div className="mb-8 md:mb-14 flex flex-col gap-3 border-b border-white/5 pb-6">
                 <div className="flex items-center gap-3">
                   <div className="h-6 md:h-10 w-1 bg-ios-cyan rounded-full"></div>
-                  <h3 className="text-2xl md:text-5xl lg:text-6xl font-black text-white tracking-tighter uppercase leading-none text-glow">
-                    {activeCategory === 'All' ? 'GLOBAL ARCHIVE' : activeCategory}
+                  <h3 className="text-2xl md:text-5xl lg:text-6xl font-black text-white tracking-tighter uppercase leading-none text-glow break-words">
+                    {searchQuery.trim()
+                      ? `SEARCH: ${searchQuery.trim()}`
+                      : activeCategory === 'All'
+                      ? 'GLOBAL ARCHIVE'
+                      : activeCategory}
                   </h3>
                 </div>
                 <p className="text-white/30 text-[9px] md:text-[10px] uppercase font-bold tracking-[0.2em] ml-4">
@@ -841,19 +952,24 @@ function App() {
         </aside>
       </div>
 
-      {/* Bottom Adaptive Banner Ad above Footer */}
+      {/* Bottom Adaptive Banner Ad above bottom navigation */}
       {!isRecordAppOpen && (
-        <div className="max-w-[1500px] mx-auto w-full px-4 lg:px-20 pb-8 md:pb-12 relative z-10">
+        <div className="max-w-[1500px] mx-auto w-full px-4 lg:px-20 pb-[168px] lg:pb-[96px] relative z-10">
           <AdBanner type="footer" placement="footer" className="mx-auto" />
         </div>
       )}
 
-      <div className={!isRecordAppOpen ? 'pb-20 lg:pb-0' : ''}>
-        <Footer />
-      </div>
+      {isRecordAppOpen && <div className="h-[88px]" />}
 
-      {/* Mobile Sticky Bottom Adaptive AdMob Banner */}
+      {/* Mobile Sticky Bottom Adaptive AdMob Banner above bottom navigation */}
       {!isRecordAppOpen && <AdBanner type="mobile-anchor" placement="mobile-anchor" />}
+
+      {/* Fixed Bottom App Categories Navigation */}
+      <Navbar
+        activeCategory={activeCategory}
+        onCategoryChange={handleCategoryChange}
+      />
+
       <OfflineIndicator />
     </div>
   );

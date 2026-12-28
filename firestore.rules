@@ -163,7 +163,89 @@ service cloud.firestore {
       allow delete: if isVerifiedOwner();
     }
 
-    // 5. One-time migration sentinel (owner read & single create only)
+    function isValidBannerImage(url) {
+      return url is string
+        && url.size() >= 1
+        && url.size() <= 1000
+        && !url.matches('.*\\.\\..*')
+        && (
+          url.matches('^https?://.+')
+          || url.matches('^/uploads/[A-Za-z0-9._-]+$')
+          || url.matches('^/assets/[A-Za-z0-9._/-]+$')
+        );
+    }
+
+    function isValidBannerPayload(data, bannerId) {
+      let requiredKeys = [
+        'id',
+        'title',
+        'image',
+        'sortOrder',
+        'createdBy',
+        'createdAt',
+        'updatedAt'
+      ];
+      let allowedKeys = [
+        'id',
+        'title',
+        'subtitle',
+        'badge',
+        'image',
+        'imageStorageKey',
+        'href',
+        'sortOrder',
+        'createdBy',
+        'createdAt',
+        'updatedAt'
+      ];
+
+      return data.keys().hasAll(requiredKeys)
+        && data.keys().hasOnly(allowedKeys)
+        && isValidId(bannerId)
+        && data.id == bannerId
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && isValidBannerImage(data.image)
+        && data.sortOrder is number && data.sortOrder >= 0 && data.sortOrder <= 9999999999999
+        && data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 300))
+        && (!('badge' in data) || (data.badge is string && data.badge.size() >= 1 && data.badge.size() <= 30))
+        && (!('imageStorageKey' in data) || isValidStorageKey(data.imageStorageKey, 'icons'))
+        && (!('href' in data) || isValidHttpUrl(data.href));
+    }
+
+    // 5. Public promotional banner stack (verified owner write only)
+    match /promo_banners/{bannerId} {
+      allow get, list: if true;
+
+      allow create: if isVerifiedOwner()
+        && isValidBannerPayload(incoming(), bannerId)
+        && incoming().createdBy == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner()
+        && isValidBannerPayload(incoming(), bannerId)
+        && incoming().id == existing().id
+        && incoming().createdBy == existing().createdBy
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'subtitle',
+          'badge',
+          'image',
+          'imageStorageKey',
+          'href',
+          'sortOrder',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedOwner();
+    }
+
+    // 6. One-time migration sentinel (owner read & single create only)
     match /system_config/migration_meta {
       allow get: if isVerifiedOwner();
       allow create: if isVerifiedOwner() && isValidMigrationMeta(incoming());

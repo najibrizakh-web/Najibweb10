@@ -75,7 +75,7 @@ const AdBanner: React.FC<AdBannerProps> = ({ type, placement, className = '' }) 
   if (type === 'mobile-anchor') {
     return (
       <div
-        className={`lg:hidden fixed bottom-0 left-0 right-0 z-40 px-3 pb-2 pt-1.5 bg-[#000511]/80 backdrop-blur-2xl border-t border-white/10 ${className}`}
+        className={`lg:hidden fixed bottom-[66px] left-0 right-0 z-40 px-3 pb-2 pt-1.5 glass-footer bg-[#000511]/60 ${className}`}
         data-ad-placement={resolvedPlacement}
         data-ad-unit-id={slotId || undefined}
         data-admob-app-id={ADS_CONFIG.admobAppId || undefined}
