@@ -96,6 +96,7 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
   const [loginError, setLoginError] = useState('');
   const [loggingIn, setLoggingIn] = useState(false);
   const [authConfigured, setAuthConfigured] = useState<boolean | null>(null);
+  const [backendAvailable, setBackendAvailable] = useState<boolean | null>(null);
 
   // Dashboard State
   const [activeTab, setActiveTab] = useState<'add' | 'manage'>('add');
@@ -143,14 +144,28 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
     if (isAuthenticated) return;
     let active = true;
     fetch('/api/admin/status')
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (active && data && typeof data.configured === 'boolean') {
-          setAuthConfigured(data.configured);
+      .then(async (res) => {
+        const ct = res.headers.get('content-type') || '';
+        if (!res.ok || !ct.includes('application/json')) {
+          if (active) {
+            setBackendAvailable(false);
+            setAuthConfigured(true);
+          }
+          return;
+        }
+        const data = await res.json();
+        if (active) {
+          setBackendAvailable(true);
+          if (data && typeof data.configured === 'boolean') {
+            setAuthConfigured(data.configured);
+          }
         }
       })
       .catch(() => {
-        if (active) setAuthConfigured(true);
+        if (active) {
+          setBackendAvailable(false);
+          setAuthConfigured(true);
+        }
       });
     return () => {
       active = false;
@@ -202,6 +217,14 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username: username.trim(), password }),
       });
+      const ct = res.headers.get('content-type') || '';
+      if (!ct.includes('application/json')) {
+        setBackendAvailable(false);
+        setLoginError(
+          'Password login requires the Express backend server (/api). On Cloudflare Pages or the APK, tap "Sign in with Google (Owner)" below.'
+        );
+        return;
+      }
       const data = await res.json();
       if (!res.ok || !data.token) {
         setLoginError(data.error || 'Invalid username or password.');
@@ -211,9 +234,12 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
       setPassword('');
       setConfirmPassword('');
       setAuthConfigured(true);
+      setBackendAvailable(true);
       onLoginSuccess(data.token);
     } catch {
-      setLoginError('Unable to verify credentials. Please try again.');
+      setLoginError(
+        'Unable to reach the login server. If you are on Cloudflare Pages or the APK, use "Sign in with Google (Owner)" below.'
+      );
     } finally {
       setLoggingIn(false);
     }
@@ -519,6 +545,38 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
                 : 'Unlock Record App'}
             </button>
           </form>
+
+          <div className="my-5 flex items-center gap-3">
+            <div className="h-px flex-1 bg-white/10"></div>
+            <span className="text-[9px] font-black uppercase tracking-[0.2em] text-white/35">
+              Or Cloud Owner
+            </span>
+            <div className="h-px flex-1 bg-white/10"></div>
+          </div>
+
+          <button
+            type="button"
+            disabled={cloudAuthBusy}
+            onClick={async () => {
+              setLoginError('');
+              const res = await onVerifyCloudOwner();
+              if (!res.ok && res.error) {
+                setLoginError(res.error);
+              }
+            }}
+            className="w-full liquid-glass border border-ios-cyan/35 hover:border-ios-cyan/70 hover:bg-ios-cyan/10 text-white font-black py-3.5 rounded-2xl text-[11px] uppercase tracking-[0.2em] transition-all flex items-center justify-center gap-2 disabled:opacity-60"
+          >
+            <span className="material-symbols-outlined text-lg text-ios-cyan">
+              {cloudAuthBusy ? 'hourglass_top' : 'verified_user'}
+            </span>
+            {cloudAuthBusy ? 'Signing in...' : 'Sign in with Google (Owner)'}
+          </button>
+
+          {backendAvailable === false && (
+            <p className="mt-3 text-center text-[10px] leading-relaxed text-amber-200/80 font-medium">
+              Password login needs the Node backend server (/api). Use Google Sign-In above on Cloudflare Pages or the APK.
+            </p>
+          )}
         </div>
       </div>
     );

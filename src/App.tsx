@@ -34,6 +34,9 @@ function extractFriendlyError(err: unknown, fallback: string): string {
   } catch {
     // Plain error message
   }
+  if (err.message.includes('auth/unauthorized-domain')) {
+    return `Add this domain (${window.location.hostname}) in Firebase Console → Authentication → Settings → Authorized domains.`;
+  }
   return err.message || fallback;
 }
 
@@ -56,6 +59,7 @@ function App() {
   const isCloudOwner = Boolean(
     cloudUser && cloudUser.emailVerified && cloudUser.email === OWNER_EMAIL
   );
+  const isAdminUnlocked = Boolean(adminToken || isCloudOwner);
 
   // Track Firebase owner authentication state
   useEffect(() => {
@@ -216,6 +220,7 @@ function App() {
 
   const handleLogout = () => {
     setAdminToken(null);
+    void signOut(auth).catch(() => undefined);
   };
 
   const handleVerifyCloudOwner = async (): Promise<{ ok: boolean; error?: string }> => {
@@ -245,7 +250,6 @@ function App() {
   };
 
   const handleAddApp = async (newApp: Omit<AppItem, 'id'>): Promise<{ ok: boolean; error?: string }> => {
-    if (!adminToken) return { ok: false, error: 'Authentication required' };
     if (!isCloudOwner) {
       return {
         ok: false,
@@ -266,7 +270,13 @@ function App() {
   const handleUploadIcon = async (
     dataUrl: string
   ): Promise<{ ok: boolean; url?: string; key?: string; error?: string }> => {
-    if (!adminToken) return { ok: false, error: 'Authentication required' };
+    if (!adminToken) {
+      return {
+        ok: false,
+        error:
+          'Icon upload to R2 requires backend password login (AI Studio or your Node server). You can continue with a preset gradient icon or paste an image URL.',
+      };
+    }
     try {
       const res = await fetch('/api/upload-icon', {
         method: 'POST',
@@ -445,7 +455,13 @@ function App() {
     method?: 'direct-r2' | 'server-relay';
     error?: string;
   }> => {
-    if (!adminToken) return { ok: false, error: 'Authentication required. Please sign in again.' };
+    if (!adminToken) {
+      return {
+        ok: false,
+        error:
+          'Direct R2 APK upload requires backend password login (AI Studio or your Node server). You can still paste an external APK download URL below.',
+      };
+    }
     if (!file.name.toLowerCase().endsWith('.apk')) {
       return { ok: false, error: 'Please select a valid .apk file.' };
     }
@@ -578,7 +594,6 @@ function App() {
   };
 
   const handleDeleteApp = async (id: string): Promise<{ ok: boolean; error?: string }> => {
-    if (!adminToken) return { ok: false, error: 'Authentication required' };
     if (!isCloudOwner) {
       return {
         ok: false,
@@ -605,7 +620,6 @@ function App() {
   };
 
   const handleMigrateToFirestore = async (): Promise<{ ok: boolean; count?: number; error?: string }> => {
-    if (!adminToken) return { ok: false, error: 'Authentication required' };
     if (!isCloudOwner) {
       return {
         ok: false,
@@ -638,7 +652,12 @@ function App() {
   };
 
   const handleResetDefaults = async (): Promise<{ ok: boolean; error?: string }> => {
-    if (!adminToken) return { ok: false, error: 'Authentication required' };
+    if (!adminToken) {
+      return {
+        ok: false,
+        error: 'Restoring local defaults requires backend password login (AI Studio or your Node server).',
+      };
+    }
     if (firestoreHasApps) {
       return {
         ok: false,
@@ -678,7 +697,7 @@ function App() {
         isTransparencyEnabled={transparencyMode}
         onOpenRecordApp={handleToggleRecordApp}
         isRecordAppOpen={isRecordAppOpen}
-        isAdminAuthenticated={Boolean(adminToken)}
+        isAdminAuthenticated={isAdminUnlocked}
         onGoHome={handleGoHome}
       />
 
@@ -708,7 +727,7 @@ function App() {
           {isRecordAppOpen ? (
             <RecordAppPage
               apps={apps}
-              isAuthenticated={Boolean(adminToken)}
+              isAuthenticated={isAdminUnlocked}
               isCloudOwner={isCloudOwner}
               cloudAuthBusy={cloudAuthBusy}
               firestoreHasApps={firestoreHasApps}

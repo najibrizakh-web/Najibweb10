@@ -23,8 +23,8 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'Najib Razzak Software Marketplace',
-          short_name: 'Najib Tech',
+          name: 'Naaji Ai',
+          short_name: 'Naaji Ai',
           description:
             'An iPhone 17 aesthetic-inspired software marketplace for curated AI, Security, Gaming, and Earning tools with a liquid glassmorphic design.',
           dir: 'ltr',
