@@ -2,6 +2,11 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { AppItem, Category } from '../types';
 import { PromoSlide } from '../config/promoSlides';
 import BannerManagerPanel from './BannerManagerPanel';
+import {
+  extractYouTubeVideoId,
+  getYouTubePlayerUrl,
+  normalizeYouTubeEmbedUrl,
+} from '../lib/youtube';
 
 interface RecordAppPageProps {
   apps: AppItem[];
@@ -33,6 +38,10 @@ interface RecordAppPageProps {
   }>;
   onDeleteStorageObject: (key: string) => Promise<void>;
   onDeleteApp: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  onUpdateAppVideo: (
+    id: string,
+    rawVideoInput: string
+  ) => Promise<{ ok: boolean; tutorialVideoUrl?: string; error?: string }>;
   onAddBanner: (input: Omit<PromoSlide, 'id'>) => Promise<{ ok: boolean; error?: string }>;
   onDeleteBanner: (id: string) => Promise<{ ok: boolean; error?: string }>;
   onSeedBanners: (slides: PromoSlide[]) => Promise<{ ok: boolean; count?: number; error?: string }>;
@@ -94,6 +103,7 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
   onUploadApk,
   onDeleteStorageObject,
   onDeleteApp,
+  onUpdateAppVideo,
   onAddBanner,
   onDeleteBanner,
   onSeedBanners,
@@ -144,6 +154,7 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
   const [apkUploadError, setApkUploadError] = useState('');
   const [lastApkFile, setLastApkFile] = useState<File | null>(null);
   const [description, setDescription] = useState('');
+  const [tutorialVideoInput, setTutorialVideoInput] = useState('');
   const [formError, setFormError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
@@ -158,6 +169,9 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [filterCategory, setFilterCategory] = useState<Category>('All');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [editingVideoId, setEditingVideoId] = useState<string | null>(null);
+  const [editingVideoInput, setEditingVideoInput] = useState('');
+  const [savingVideoId, setSavingVideoId] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
 
   // Check whether server admin credentials are already configured
@@ -277,6 +291,13 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
       return;
     }
 
+    const rawVideo = tutorialVideoInput.trim();
+    const normalizedVideo = rawVideo ? normalizeYouTubeEmbedUrl(rawVideo) : null;
+    if (rawVideo && !normalizedVideo) {
+      setFormError('Invalid YouTube tutorial video. Paste a YouTube link or <iframe> embed code.');
+      return;
+    }
+
     const parsedRating = Math.min(5, Math.max(1, parseFloat(rating) || 4.8));
 
     setSubmitting(true);
@@ -297,6 +318,7 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
         `${trimmedName} — curated ${category} protocol optimized for high-speed performance.`,
       downloadUrl: downloadUrl.trim() || undefined,
       apkStorageKey: apkStorageKey || undefined,
+      tutorialVideoUrl: normalizedVideo || undefined,
     });
     setSubmitting(false);
 
@@ -308,6 +330,7 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
     setSuccessMsg(`"${trimmedName.toUpperCase()}" has been published to ${category}!`);
     setName('');
     setDescription('');
+    setTutorialVideoInput('');
     setDownloadUrl('');
     setApkStorageKey('');
     setApkFileName('');
@@ -1263,6 +1286,76 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
               </div>
             </div>
 
+            {/* YouTube Tutorial Video (Link or Embed Code) */}
+            {(() => {
+              const rawTrimmed = tutorialVideoInput.trim();
+              const parsedVideoId = rawTrimmed ? extractYouTubeVideoId(rawTrimmed) : null;
+              return (
+                <div className="rounded-2xl bg-rose-500/[0.05] border border-white/15 focus-within:border-rose-400/50 transition-colors p-4 flex flex-col gap-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="size-9 rounded-xl bg-rose-500/15 border border-rose-400/30 flex items-center justify-center shrink-0">
+                        <span className="material-symbols-outlined text-xl text-rose-400">
+                          play_circle
+                        </span>
+                      </div>
+                      <div className="min-w-0">
+                        <label className="text-[10px] font-black uppercase tracking-[0.2em] text-white block">
+                          YouTube Tutorial Video (Optional)
+                        </label>
+                        <p className="text-[10px] text-white/45 font-medium">
+                          Paste a YouTube link or full &lt;iframe&gt; embed code — converts automatically into a playable video.
+                        </p>
+                      </div>
+                    </div>
+                    {rawTrimmed && (
+                      <button
+                        type="button"
+                        onClick={() => setTutorialVideoInput('')}
+                        className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-[9px] font-black uppercase tracking-wider text-white/70 hover:text-white shrink-0 transition-colors"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
+
+                  <textarea
+                    rows={2}
+                    value={tutorialVideoInput}
+                    onChange={(e) => setTutorialVideoInput(e.target.value)}
+                    placeholder='https://youtu.be/... or <iframe src="https://www.youtube.com/embed/..."></iframe>'
+                    className="w-full rounded-xl bg-black/30 border border-white/10 focus:border-rose-400/60 focus:outline-none px-3.5 py-2.5 text-xs font-bold text-white placeholder:text-white/25 resize-none"
+                  />
+
+                  {rawTrimmed && !parsedVideoId && (
+                    <p className="text-[11px] font-bold text-rose-200 flex items-center gap-1.5">
+                      <span className="material-symbols-outlined text-sm shrink-0">error</span>
+                      Could not find a valid YouTube video. Paste a youtube.com, youtu.be, Shorts link, or YouTube &lt;iframe&gt; embed code.
+                    </p>
+                  )}
+
+                  {parsedVideoId && (
+                    <div className="flex flex-col gap-2">
+                      <p className="text-[10px] font-black uppercase tracking-wider text-emerald-300 flex items-center gap-1.5">
+                        <span className="material-symbols-outlined text-sm">check_circle</span>
+                        Converted to YouTube Player Preview
+                      </p>
+                      <div className="aspect-video w-full rounded-xl overflow-hidden border border-white/15 bg-black">
+                        <iframe
+                          src={getYouTubePlayerUrl(parsedVideoId)}
+                          title="YouTube tutorial video preview"
+                          className="w-full h-full"
+                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                          allowFullScreen
+                          referrerPolicy="strict-origin-when-cross-origin"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
+
             {/* Description */}
             <div className="flex flex-col gap-2">
               <label className="text-[10px] font-black uppercase tracking-[0.2em] text-white/50">
@@ -1336,6 +1429,12 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
                 <span className="text-white/30 text-[9px] font-black uppercase tracking-[0.25em] mt-1">
                   {downloads || '1.0K'} SYNCED • {version || '1.0.0'}
                 </span>
+                {extractYouTubeVideoId(tutorialVideoInput) && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-rose-500/15 border border-rose-400/35 text-[9px] font-black uppercase tracking-widest text-rose-200 mt-1">
+                    <span className="material-symbols-outlined text-xs">play_circle</span>
+                    Video Tutorial
+                  </span>
+                )}
               </div>
               <div className="bg-white/5 text-white font-black py-3 w-full rounded-xl flex items-center justify-center gap-2 text-xs uppercase tracking-[0.2em] border border-white/10">
                 GET
@@ -1474,88 +1573,231 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
           {/* Apps List */}
           {filteredManagedApps.length > 0 ? (
             <div className="flex flex-col gap-3">
-              {filteredManagedApps.map((app) => (
-                <div
-                  key={app.id}
-                  className="rounded-2xl bg-white/[0.03] hover:bg-white/[0.06] border border-white/10 p-3.5 md:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors"
-                >
-                  <div className="flex items-center gap-3.5 min-w-0">
-                    <div
-                      className={`size-12 md:size-14 rounded-xl overflow-hidden bg-gradient-to-br ${app.gradient} flex items-center justify-center shrink-0 ring-1 ring-white/20`}
-                    >
-                      {app.iconImage ? (
-                        <img src={app.iconImage} alt={app.name} className="w-full h-full object-cover" />
-                      ) : (
-                        <span className={`material-symbols-outlined text-2xl ${app.iconColor}`}>
-                          {app.icon}
-                        </span>
-                      )}
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <h4 className="text-sm md:text-base font-black text-white tracking-tight truncate">
-                          {app.name}
-                        </h4>
-                        <span className="px-2 py-0.5 rounded-full bg-white/10 text-[9px] font-black uppercase tracking-widest text-ios-cyan">
-                          {app.category}
-                        </span>
+              {filteredManagedApps.map((app) => {
+                const isEditingVideo = editingVideoId === app.id;
+                const editVideoId = isEditingVideo ? extractYouTubeVideoId(editingVideoInput) : null;
+                const hasVideo = Boolean(extractYouTubeVideoId(app.tutorialVideoUrl));
+
+                return (
+                  <div
+                    key={app.id}
+                    className="rounded-2xl bg-white/[0.03] hover:bg-white/[0.06] border border-white/10 p-3.5 md:p-4 flex flex-col gap-3.5 transition-colors"
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="flex items-center gap-3.5 min-w-0">
+                        <div
+                          className={`size-12 md:size-14 rounded-xl overflow-hidden bg-gradient-to-br ${app.gradient} flex items-center justify-center shrink-0 ring-1 ring-white/20`}
+                        >
+                          {app.iconImage ? (
+                            <img src={app.iconImage} alt={app.name} className="w-full h-full object-cover" />
+                          ) : (
+                            <span className={`material-symbols-outlined text-2xl ${app.iconColor}`}>
+                              {app.icon}
+                            </span>
+                          )}
+                        </div>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <h4 className="text-sm md:text-base font-black text-white tracking-tight truncate">
+                              {app.name}
+                            </h4>
+                            <span className="px-2 py-0.5 rounded-full bg-white/10 text-[9px] font-black uppercase tracking-widest text-ios-cyan">
+                              {app.category}
+                            </span>
+                            {hasVideo && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-500/15 border border-rose-400/30 text-[9px] font-black uppercase tracking-widest text-rose-200">
+                                <span className="material-symbols-outlined text-xs">play_circle</span>
+                                Video
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-[10px] md:text-xs text-white/40 font-medium truncate mt-0.5">
+                            v{app.version || '1.0.0'} • {app.size || '24 MB'} • {app.downloads} downloads
+                          </p>
+                        </div>
                       </div>
-                      <p className="text-[10px] md:text-xs text-white/40 font-medium truncate mt-0.5">
-                        v{app.version || '1.0.0'} • {app.size || '24 MB'} • {app.downloads} downloads
-                      </p>
-                    </div>
-                  </div>
 
-                  <div className="flex items-center gap-2 self-end sm:self-center shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => onSelectApp(app)}
-                      className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-[10px] font-black uppercase tracking-wider text-white/70 hover:text-white flex items-center gap-1.5 transition-all"
-                    >
-                      <span className="material-symbols-outlined text-sm">open_in_new</span>
-                      View
-                    </button>
-
-                    {confirmDeleteId === app.id ? (
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-2 self-end sm:self-center shrink-0">
                         <button
                           type="button"
-                          disabled={busyId === app.id}
-                          onClick={async () => {
-                            setManageError('');
-                            setBusyId(app.id);
-                            const res = await onDeleteApp(app.id);
-                            setBusyId(null);
-                            setConfirmDeleteId(null);
-                            if (!res.ok && res.error) {
-                              setManageError(res.error);
+                          onClick={() => {
+                            if (isEditingVideo) {
+                              setEditingVideoId(null);
+                              setEditingVideoInput('');
+                            } else {
+                              setEditingVideoId(app.id);
+                              setEditingVideoInput(app.tutorialVideoUrl || '');
+                              setConfirmDeleteId(null);
+                              setManageError('');
+                              setManageMessage('');
                             }
                           }}
-                          className="px-3 py-2 rounded-xl bg-rose-500 text-white text-[10px] font-black uppercase tracking-wider hover:bg-rose-600 transition-colors disabled:opacity-60"
+                          className={`px-3 py-2 rounded-xl border text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all ${
+                            isEditingVideo
+                              ? 'bg-rose-500 text-white border-rose-400'
+                              : 'bg-rose-500/10 hover:bg-rose-500/25 border-rose-400/30 text-rose-200'
+                          }`}
                         >
-                          {busyId === app.id ? 'Removing...' : 'Confirm Remove'}
+                          <span className="material-symbols-outlined text-sm">play_circle</span>
+                          {hasVideo ? 'Edit Video' : 'Add Video'}
                         </button>
+
                         <button
                           type="button"
-                          onClick={() => setConfirmDeleteId(null)}
-                          className="px-2.5 py-2 rounded-xl bg-white/10 text-white/70 text-[10px] font-black uppercase tracking-wider hover:text-white"
+                          onClick={() => onSelectApp(app)}
+                          className="px-3 py-2 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-[10px] font-black uppercase tracking-wider text-white/70 hover:text-white flex items-center gap-1.5 transition-all"
                         >
-                          Cancel
+                          <span className="material-symbols-outlined text-sm">open_in_new</span>
+                          View
                         </button>
+
+                        {confirmDeleteId === app.id ? (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={busyId === app.id}
+                              onClick={async () => {
+                                setManageError('');
+                                setBusyId(app.id);
+                                const res = await onDeleteApp(app.id);
+                                setBusyId(null);
+                                setConfirmDeleteId(null);
+                                if (!res.ok && res.error) {
+                                  setManageError(res.error);
+                                }
+                              }}
+                              className="px-3 py-2 rounded-xl bg-rose-500 text-white text-[10px] font-black uppercase tracking-wider hover:bg-rose-600 transition-colors disabled:opacity-60"
+                            >
+                              {busyId === app.id ? 'Removing...' : 'Confirm Remove'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-2.5 py-2 rounded-xl bg-white/10 text-white/70 text-[10px] font-black uppercase tracking-wider hover:text-white"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(app.id)}
+                            className="px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/25 border border-rose-500/30 text-[10px] font-black uppercase tracking-wider text-rose-300 flex items-center gap-1.5 transition-all"
+                          >
+                            <span className="material-symbols-outlined text-sm">delete</span>
+                            Remove
+                          </button>
+                        )}
                       </div>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteId(app.id)}
-                        className="px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/25 border border-rose-500/30 text-[10px] font-black uppercase tracking-wider text-rose-300 flex items-center gap-1.5 transition-all"
-                      >
-                        <span className="material-symbols-outlined text-sm">delete</span>
-                        Remove
-                      </button>
+                    </div>
+
+                    {isEditingVideo && (
+                      <div className="rounded-xl bg-black/35 border border-rose-400/25 p-3.5 flex flex-col gap-3">
+                        <label className="text-[10px] font-black uppercase tracking-[0.2em] text-white/60">
+                          Paste YouTube Link or &lt;iframe&gt; Embed Code
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={editingVideoInput}
+                          onChange={(e) => setEditingVideoInput(e.target.value)}
+                          placeholder='https://youtu.be/... or <iframe src="https://www.youtube.com/embed/..."></iframe>'
+                          className="w-full rounded-xl bg-white/5 border border-white/10 focus:border-rose-400/60 focus:outline-none px-3 py-2 text-xs font-bold text-white placeholder:text-white/25 resize-none"
+                        />
+
+                        {editingVideoInput.trim() && !editVideoId && (
+                          <p className="text-[11px] font-bold text-rose-200 flex items-center gap-1.5">
+                            <span className="material-symbols-outlined text-sm">error</span>
+                            Invalid YouTube link or embed code.
+                          </p>
+                        )}
+
+                        {editVideoId && (
+                          <div className="aspect-video w-full max-w-md rounded-xl overflow-hidden border border-white/15 bg-black">
+                            <iframe
+                              src={getYouTubePlayerUrl(editVideoId)}
+                              title={`${app.name} tutorial preview`}
+                              className="w-full h-full"
+                              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                              allowFullScreen
+                              referrerPolicy="strict-origin-when-cross-origin"
+                            />
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={
+                              savingVideoId === app.id ||
+                              (Boolean(editingVideoInput.trim()) && !editVideoId)
+                            }
+                            onClick={async () => {
+                              setManageError('');
+                              setManageMessage('');
+                              setSavingVideoId(app.id);
+                              const res = await onUpdateAppVideo(app.id, editingVideoInput);
+                              setSavingVideoId(null);
+                              if (!res.ok) {
+                                setManageError(res.error || 'Failed to save tutorial video.');
+                                return;
+                              }
+                              setEditingVideoId(null);
+                              setEditingVideoInput('');
+                              setManageMessage(
+                                res.tutorialVideoUrl
+                                  ? `Tutorial video saved for "${app.name}".`
+                                  : `Tutorial video removed from "${app.name}".`
+                              );
+                            }}
+                            className="px-4 py-2 rounded-xl bg-white text-black hover:bg-ios-cyan text-[10px] font-black uppercase tracking-wider transition-colors disabled:opacity-50"
+                          >
+                            {savingVideoId === app.id
+                              ? 'Saving...'
+                              : editingVideoInput.trim()
+                              ? 'Save Video'
+                              : 'Remove Video'}
+                          </button>
+
+                          {hasVideo && (
+                            <button
+                              type="button"
+                              disabled={savingVideoId === app.id}
+                              onClick={async () => {
+                                setManageError('');
+                                setManageMessage('');
+                                setSavingVideoId(app.id);
+                                const res = await onUpdateAppVideo(app.id, '');
+                                setSavingVideoId(null);
+                                if (!res.ok) {
+                                  setManageError(res.error || 'Failed to remove tutorial video.');
+                                  return;
+                                }
+                                setEditingVideoId(null);
+                                setEditingVideoInput('');
+                                setManageMessage(`Tutorial video removed from "${app.name}".`);
+                              }}
+                              className="px-3.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/30 border border-rose-500/30 text-[10px] font-black uppercase tracking-wider text-rose-200 disabled:opacity-50"
+                            >
+                              Clear Video
+                            </button>
+                          )}
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingVideoId(null);
+                              setEditingVideoInput('');
+                            }}
+                            className="px-3.5 py-2 rounded-xl bg-white/10 text-white/70 hover:text-white text-[10px] font-black uppercase tracking-wider"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
                     )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <div className="py-16 text-center flex flex-col items-center gap-3 text-white/30">

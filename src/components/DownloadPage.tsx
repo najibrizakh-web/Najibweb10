@@ -5,6 +5,7 @@ import { APPS } from '../constants';
 import AppCard from './AppCard';
 import AdBanner from './AdBanner';
 import { notifyInterstitialOpportunity } from '../lib/admob';
+import { extractYouTubeVideoId, getYouTubePlayerUrl, getYouTubeWatchUrl } from '../lib/youtube';
 
 interface DownloadPageProps {
   app: AppItem;
@@ -24,6 +25,11 @@ const DownloadPage: React.FC<DownloadPageProps> = ({ app, allApps, onBack, onSel
     const source = allApps || APPS;
     return source.filter(a => a.category === app.category && a.id !== app.id).slice(0, 3);
   }, [allApps, app.id, app.category]);
+
+  const tutorialVideoId = useMemo(
+    () => extractYouTubeVideoId(app.tutorialVideoUrl),
+    [app.tutorialVideoUrl]
+  );
 
   const startDownload = () => {
     setDownloading(true);
@@ -183,6 +189,45 @@ const DownloadPage: React.FC<DownloadPageProps> = ({ app, allApps, onBack, onSel
       <div className="my-10 md:my-12">
         <AdBanner type="in-grid" placement="download-hero" />
       </div>
+
+      {/* Tutorial Video Section (YouTube Embed) */}
+      {tutorialVideoId && (
+        <div className="mb-10 md:mb-14">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4 md:mb-6 px-1">
+            <div className="flex items-center gap-2.5">
+              <div className="size-8 rounded-lg bg-rose-500/15 border border-rose-400/35 flex items-center justify-center">
+                <span className="material-symbols-outlined text-lg text-rose-400">play_circle</span>
+              </div>
+              <h3 className="text-white text-sm md:text-base font-black uppercase tracking-[0.2em]">
+                Tutorial Video
+              </h3>
+            </div>
+            <a
+              href={getYouTubeWatchUrl(tutorialVideoId)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="text-[10px] font-black uppercase tracking-[0.18em] text-ios-cyan hover:text-white flex items-center gap-1 transition-colors"
+            >
+              Watch on YouTube
+              <span className="material-symbols-outlined text-sm">open_in_new</span>
+            </a>
+          </div>
+
+          <div className="liquid-glass rounded-[1.5rem] md:rounded-[2.5rem] p-2 sm:p-3 border border-white/15 overflow-hidden shadow-[0_18px_50px_rgba(0,0,0,0.45)]">
+            <div className="aspect-video w-full rounded-[1rem] md:rounded-[2rem] overflow-hidden bg-black">
+              <iframe
+                src={getYouTubePlayerUrl(tutorialVideoId)}
+                title={`${app.name} tutorial video`}
+                className="w-full h-full"
+                allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+                allowFullScreen
+                referrerPolicy="strict-origin-when-cross-origin"
+                loading="lazy"
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Interface Preview Section */}
       <div className="mb-8 md:mb-12">

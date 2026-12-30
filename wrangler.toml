@@ -1,0 +1,9 @@
+name = "najibweb10"
+compatibility_date = "2026-12-30"
+main = "./worker/index.ts"
+
+[assets]
+directory = "./dist"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+run_worker_first = ["/ads.txt"]

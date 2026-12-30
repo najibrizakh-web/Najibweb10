@@ -35,6 +35,12 @@ service cloud.firestore {
         && url.matches('^https?://.+');
     }
 
+    function isValidYouTubeEmbedUrl(url) {
+      return url is string
+        && url.size() <= 100
+        && url.matches('^https://www\\.youtube\\.com/embed/[A-Za-z0-9_-]{11}$');
+    }
+
     function isValidIconImage(url) {
       return url is string
         && url.size() <= 1000
@@ -80,6 +86,7 @@ service cloud.firestore {
         'description',
         'downloadUrl',
         'apkStorageKey',
+        'tutorialVideoUrl',
         'sortOrder',
         'createdBy',
         'createdAt',
@@ -107,7 +114,8 @@ service cloud.firestore {
         && (!('size' in data) || (data.size is string && data.size.size() >= 1 && data.size.size() <= 40))
         && (!('description' in data) || (data.description is string && data.description.size() <= 1500))
         && (!('downloadUrl' in data) || isValidHttpUrl(data.downloadUrl))
-        && (!('apkStorageKey' in data) || isValidStorageKey(data.apkStorageKey, 'apks'));
+        && (!('apkStorageKey' in data) || isValidStorageKey(data.apkStorageKey, 'apks'))
+        && (!('tutorialVideoUrl' in data) || isValidYouTubeEmbedUrl(data.tutorialVideoUrl));
     }
 
     function isValidMigrationMeta(data) {
@@ -156,6 +164,7 @@ service cloud.firestore {
           'description',
           'downloadUrl',
           'apkStorageKey',
+          'tutorialVideoUrl',
           'sortOrder',
           'updatedAt'
         ]);

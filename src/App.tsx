@@ -9,6 +9,7 @@ import {
   deleteAppFromFirestore,
   fetchAppsFromFirestore,
   migrateAppsToFirestore,
+  updateAppTutorialVideoInFirestore,
 } from './lib/appsRepository';
 import {
   createBannerInFirestore,
@@ -661,6 +662,33 @@ function App() {
     }
   };
 
+  const handleUpdateAppVideo = async (
+    id: string,
+    rawVideoInput: string
+  ): Promise<{ ok: boolean; tutorialVideoUrl?: string; error?: string }> => {
+    if (!isCloudOwner) {
+      return {
+        ok: false,
+        error: 'Click "Verify Cloud" above to authenticate your owner Google account before updating tutorial videos.',
+      };
+    }
+    try {
+      const tutorialVideoUrl = await updateAppTutorialVideoInFirestore(id, rawVideoInput);
+      setApps((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, tutorialVideoUrl } : item))
+      );
+      setSelectedApp((prev) =>
+        prev && prev.id === id ? { ...prev, tutorialVideoUrl } : prev
+      );
+      return { ok: true, tutorialVideoUrl };
+    } catch (err) {
+      return {
+        ok: false,
+        error: extractFriendlyError(err, 'Failed to update tutorial video in Firestore.'),
+      };
+    }
+  };
+
   const handleAddBanner = async (
     input: Omit<PromoSlide, 'id'>
   ): Promise<{ ok: boolean; error?: string }> => {
@@ -846,6 +874,7 @@ function App() {
               onUploadApk={handleUploadApk}
               onDeleteStorageObject={handleDeleteStorageObject}
               onDeleteApp={handleDeleteApp}
+              onUpdateAppVideo={handleUpdateAppVideo}
               onAddBanner={handleAddBanner}
               onDeleteBanner={handleDeleteBanner}
               onSeedBanners={handleSeedBanners}
@@ -954,7 +983,7 @@ function App() {
 
       {/* Bottom Adaptive Banner Ad above bottom navigation */}
       {!isRecordAppOpen && (
-        <div className="max-w-[1500px] mx-auto w-full px-4 lg:px-20 pb-[168px] lg:pb-[96px] relative z-10">
+        <div className="max-w-[1500px] mx-auto w-full px-4 lg:px-20 pb-[calc(174px+env(safe-area-inset-bottom))] lg:pb-[96px] relative z-10">
           <AdBanner type="footer" placement="footer" className="mx-auto" />
         </div>
       )}

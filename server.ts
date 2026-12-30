@@ -1204,6 +1204,13 @@ async function startServer() {
     }
   });
 
+  // Serve /ads.txt directly as plain text before Vite middleware / SPA fallback
+  app.get('/ads.txt', (_req: Request, res: Response) => {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.status(200).send('google.com, pub-7258496817211339, DIRECT, f08c47fec0942fa0');
+  });
+
   // Vite middleware in dev, static serving in production
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');

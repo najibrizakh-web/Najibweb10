@@ -94,6 +94,12 @@
           "maxLength": 200,
           "pattern": "^apks/[A-Za-z0-9._-]+$"
         },
+        "tutorialVideoUrl": {
+          "type": "string",
+          "description": "Optional canonical YouTube embed URL for an app tutorial video.",
+          "maxLength": 100,
+          "pattern": "^https://www\\.youtube\\.com/embed/[A-Za-z0-9_-]{11}$"
+        },
         "sortOrder": {
           "type": "number",
           "description": "Descending sort order value (epoch milliseconds for newly published apps).",

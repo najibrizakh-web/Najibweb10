@@ -71,37 +71,53 @@ const AdBanner: React.FC<AdBannerProps> = ({ type, placement, className = '' }) 
     />
   );
 
-  // Mobile-only sticky bottom adaptive banner (AdMob anchor placement)
+  // Mobile-only sticky bottom compact anchor banner (locked with .ad-wrapper / .ad-box)
   if (type === 'mobile-anchor') {
     return (
       <div
-        className={`lg:hidden fixed bottom-[66px] left-0 right-0 z-40 px-3 pb-2 pt-1.5 glass-footer bg-[#000511]/60 ${className}`}
+        className={`lg:hidden fixed bottom-[calc(66px+env(safe-area-inset-bottom))] left-0 right-0 z-40 pt-1.5 pb-1.5 glass-footer bg-[#000511]/60 overflow-hidden ${className}`}
         data-ad-placement={resolvedPlacement}
         data-ad-unit-id={slotId || undefined}
         data-admob-app-id={ADS_CONFIG.admobAppId || undefined}
       >
-        <div className="max-w-[468px] mx-auto relative">
-          <div className="flex items-center justify-between px-1 mb-1">
-            <span className="text-[8px] font-black tracking-[0.22em] text-white/25 uppercase select-none">
-              ADVERTISEMENT
-            </span>
-            <button
-              type="button"
-              onClick={() => setDismissed(true)}
-              aria-label="Hide banner ad"
-              className="size-5 rounded-full bg-white/5 hover:bg-white/15 border border-white/10 flex items-center justify-center text-white/40 hover:text-white transition-colors"
-            >
-              <span className="material-symbols-outlined text-xs">close</span>
-            </button>
-          </div>
-          <div className="w-full min-h-[52px] liquid-glass rounded-xl flex items-center justify-center text-white/15 text-[9px] font-bold tracking-[0.2em] uppercase border border-white/10 relative overflow-hidden">
+        <div className="ad-wrapper">
+          <span className="ad-label text-white/35 font-bold select-none">
+            Advertisement
+          </span>
+
+          <button
+            type="button"
+            onClick={() => setDismissed(true)}
+            aria-label="Hide banner ad"
+            className="absolute top-0 right-2 z-20 size-[18px] rounded-md bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white/65 hover:text-white transition-colors"
+          >
+            <span className="material-symbols-outlined text-[12px] leading-none">close</span>
+          </button>
+
+          <div className="ad-box flex items-center justify-center">
             {isLive ? (
-              renderLiveAdUnit('min-h-[50px]')
+              <ins
+                className="adsbygoogle block w-full"
+                style={{
+                  display: 'block',
+                  width: '100%',
+                  height: '100%',
+                  maxHeight: '100%',
+                  overflow: 'hidden',
+                }}
+                data-ad-client={ADS_CONFIG.adsenseClientId}
+                data-ad-slot={slotId}
+                data-ad-format="horizontal"
+                data-full-width-responsive="false"
+              />
             ) : (
               <>
-                <div className="absolute inset-0 bg-gradient-to-r from-transparent via-white/5 to-transparent animate-shimmer pointer-events-none"></div>
-                <span className="relative z-10 flex items-center gap-1.5">
-                  <span className="material-symbols-outlined text-sm text-ios-cyan/40">ads_click</span>
+                <span
+                  aria-hidden="true"
+                  className="absolute inset-0 bg-gradient-to-r from-transparent via-white/5 to-transparent animate-shimmer pointer-events-none"
+                />
+                <span className="relative z-10 flex items-center gap-1.5 text-white/40 text-[9px] font-bold tracking-[0.18em] uppercase whitespace-nowrap">
+                  <span className="material-symbols-outlined text-sm text-ios-cyan/60">ads_click</span>
                   AdMob Adaptive Banner
                 </span>
               </>

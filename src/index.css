@@ -160,3 +160,46 @@ body {
     width: 100%;
   }
 }
+
+/* Compact bottom anchor ad wrapper and strict size locks */
+.ad-wrapper {
+  width: 100%;
+  max-width: 480px;
+  height: clamp(72px, 11vw, 88px);
+  margin: 0 auto;
+  overflow: hidden;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+}
+
+.ad-label {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  line-height: 1;
+}
+
+.ad-box {
+  width: calc(100% - 16px);
+  height: clamp(46px, 7.5vw, 56px);
+  max-height: 56px;
+  border-radius: 28px;
+  overflow: hidden;
+  position: relative;
+  background: linear-gradient(90deg, #0b3d91 0%, #081838 100%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.ad-box iframe,
+.ad-box ins,
+.ad-box > div {
+  width: 100% !important;
+  height: 100% !important;
+  max-height: 100% !important;
+  display: block;
+}
+

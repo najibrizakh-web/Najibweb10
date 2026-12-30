@@ -1,6 +1,7 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -9,10 +10,12 @@ import {
   query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   writeBatch,
 } from 'firebase/firestore';
 import { AppItem, Category } from '../types';
 import { auth, db, handleFirestoreError, OperationType, OWNER_EMAIL } from './firebase';
+import { normalizeYouTubeEmbedUrl } from './youtube';
 
 const VALID_CATEGORIES = new Set<Exclude<Category, 'All'>>([
   'AI',
@@ -131,6 +134,15 @@ function buildFirestoreAppDoc(
     payload.apkStorageKey = apkStorageKey;
   }
 
+  const rawTutorialVideo = input.tutorialVideoUrl?.trim();
+  if (rawTutorialVideo) {
+    const normalizedVideo = normalizeYouTubeEmbedUrl(rawTutorialVideo);
+    if (!normalizedVideo) {
+      throw new Error('Please paste a valid YouTube link or iframe embed code.');
+    }
+    payload.tutorialVideoUrl = normalizedVideo;
+  }
+
   return payload;
 }
 
@@ -156,6 +168,7 @@ export async function fetchAppsFromFirestore(): Promise<AppItem[]> {
         description: typeof data.description === 'string' ? data.description : undefined,
         downloadUrl: typeof data.downloadUrl === 'string' ? data.downloadUrl : undefined,
         apkStorageKey: typeof data.apkStorageKey === 'string' ? data.apkStorageKey : undefined,
+        tutorialVideoUrl: typeof data.tutorialVideoUrl === 'string' ? data.tutorialVideoUrl : undefined,
         sortOrder: typeof data.sortOrder === 'number' ? data.sortOrder : 0,
         createdBy: typeof data.createdBy === 'string' ? data.createdBy : undefined,
         createdAt: data.createdAt,
@@ -192,6 +205,7 @@ export async function createAppInFirestore(input: Omit<AppItem, 'id'>): Promise<
       description: docData.description as string | undefined,
       downloadUrl: docData.downloadUrl as string | undefined,
       apkStorageKey: docData.apkStorageKey as string | undefined,
+      tutorialVideoUrl: docData.tutorialVideoUrl as string | undefined,
       sortOrder,
       createdBy: ownerUid,
     };
@@ -206,6 +220,28 @@ export async function deleteAppFromFirestore(id: string): Promise<void> {
     await deleteDoc(doc(db, 'apps', id));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, `apps/${id}`);
+  }
+}
+
+export async function updateAppTutorialVideoInFirestore(
+  id: string,
+  rawVideoInput: string
+): Promise<string | undefined> {
+  assertVerifiedOwnerUid();
+  const trimmed = rawVideoInput.trim();
+  const normalized = trimmed ? normalizeYouTubeEmbedUrl(trimmed) : null;
+  if (trimmed && !normalized) {
+    throw new Error('Please paste a valid YouTube link or iframe embed code.');
+  }
+
+  try {
+    await updateDoc(doc(db, 'apps', id), {
+      tutorialVideoUrl: normalized ?? deleteField(),
+      updatedAt: serverTimestamp(),
+    });
+    return normalized ?? undefined;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `apps/${id}`);
   }
 }
 
@@ -259,6 +295,7 @@ export async function migrateAppsToFirestore(sourceApps: AppItem[]): Promise<num
         description: item.description,
         downloadUrl: item.downloadUrl,
         apkStorageKey: item.apkStorageKey,
+        tutorialVideoUrl: item.tutorialVideoUrl,
       },
       id,
       ownerUid,

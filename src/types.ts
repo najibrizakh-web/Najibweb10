@@ -16,6 +16,7 @@ export interface AppItem {
   description?: string;
   downloadUrl?: string;
   apkStorageKey?: string;
+  tutorialVideoUrl?: string;
   sortOrder?: number;
   createdBy?: string;
   createdAt?: unknown;
