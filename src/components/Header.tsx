@@ -38,7 +38,7 @@ const Header: React.FC<HeaderProps> = ({
         {/* Network Indicator - Hidden on extra small mobile */}
         <div className="hidden sm:flex items-center gap-2 group cursor-default">
           <div className="size-1.5 md:size-2 bg-ios-cyan rounded-full animate-pulse shadow-[0_0_8px_rgba(0,229,255,0.6)]"></div>
-          <span className="text-[8px] md:text-[9px] font-black uppercase tracking-[0.3em] text-white/30 group-hover:text-white/50 transition-colors">Neural Online</span>
+          <span className="text-[8px] md:text-[9px] font-black uppercase tracking-[0.3em] text-slate-500 dark:text-white/30 group-hover:text-slate-700 dark:group-hover:text-white/50 transition-colors">Neural Online</span>
         </div>
 
         {/* Brand Logo */}
@@ -58,14 +58,14 @@ const Header: React.FC<HeaderProps> = ({
             onClick={onOpenRecordApp}
             className={`liquid-glass h-9 md:h-11 px-3.5 md:px-5 rounded-full ios-transition flex items-center gap-1.5 md:gap-2 group border ${
               isRecordAppOpen
-                ? 'bg-white text-black border-white shadow-[0_0_25px_rgba(255,255,255,0.25)]'
-                : 'text-white border-white/15 hover:border-ios-cyan/50 hover:bg-white/10'
+                ? 'bg-slate-900 text-white dark:bg-white dark:text-black border-slate-900 dark:border-white shadow-[0_0_25px_rgba(0,85,255,0.2)] dark:shadow-[0_0_25px_rgba(255,255,255,0.25)]'
+                : 'text-slate-900 dark:text-white border-slate-900/15 dark:border-white/15 hover:border-sky-500/60 dark:hover:border-ios-cyan/50 hover:bg-slate-900/5 dark:hover:bg-white/10'
             }`}
             title={isAdminAuthenticated ? 'Record App Manager (Unlocked)' : 'Record App (Admin Lock)'}
           >
             <span
               className={`material-symbols-outlined text-base md:text-lg ios-transition ${
-                isRecordAppOpen ? 'text-black' : 'text-ios-cyan group-hover:scale-110'
+                isRecordAppOpen ? 'text-white dark:text-black' : 'text-[#0055ff] dark:text-ios-cyan group-hover:scale-110'
               }`}
             >
               {isRecordAppOpen ? 'close' : isAdminAuthenticated ? 'admin_panel_settings' : 'lock'}
@@ -78,7 +78,7 @@ const Header: React.FC<HeaderProps> = ({
           <button 
             type="button"
             onClick={onToggleTransparency}
-            className={`liquid-glass size-9 md:size-11 rounded-full ios-transition flex items-center justify-center group ${isTransparencyEnabled ? 'bg-white text-black' : 'text-white border-white/10'}`}
+            className={`liquid-glass size-9 md:size-11 rounded-full ios-transition flex items-center justify-center group ${isTransparencyEnabled ? 'bg-slate-900 text-white dark:bg-white dark:text-black' : 'text-slate-900 dark:text-white border-slate-900/10 dark:border-white/10'}`}
             title="Toggle System Clarity"
           >
             <span className="material-symbols-outlined text-lg md:text-xl group-hover:scale-110 ios-transition">

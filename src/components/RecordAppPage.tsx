@@ -38,6 +38,7 @@ interface RecordAppPageProps {
   }>;
   onDeleteStorageObject: (key: string) => Promise<void>;
   onDeleteApp: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  onUpdateApp: (id: string, updatedApp: Omit<AppItem, 'id'>) => Promise<{ ok: boolean; error?: string }>;
   onUpdateAppVideo: (
     id: string,
     rawVideoInput: string
@@ -103,6 +104,7 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
   onUploadApk,
   onDeleteStorageObject,
   onDeleteApp,
+  onUpdateApp,
   onUpdateAppVideo,
   onAddBanner,
   onDeleteBanner,
@@ -155,6 +157,9 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
   const [lastApkFile, setLastApkFile] = useState<File | null>(null);
   const [description, setDescription] = useState('');
   const [tutorialVideoInput, setTutorialVideoInput] = useState('');
+  const [editingAppId, setEditingAppId] = useState<string | null>(null);
+  const [originalIconKey, setOriginalIconKey] = useState<string>('');
+  const [originalApkKey, setOriginalApkKey] = useState<string>('');
   const [formError, setFormError] = useState('');
   const [successMsg, setSuccessMsg] = useState('');
 
@@ -280,6 +285,90 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
     }
   };
 
+  const resetFormFields = () => {
+    setName('');
+    setCategory('AI');
+    setVersion('1.0.0');
+    setSize('48 MB');
+    setDownloads('1.0K');
+    setRating('4.9');
+    setIcon('psychology');
+    setGradientIndex(0);
+    setDescription('');
+    setTutorialVideoInput('');
+    setDownloadUrl('');
+    setApkStorageKey('');
+    setApkFileName('');
+    setApkProgress(0);
+    setApkStage('');
+    setApkUploadMethod(null);
+    setApkUploadError('');
+    setLastApkFile(null);
+    setIconImage('');
+    setIconStorageKey('');
+    setIconFileName('');
+    setPlayUrl('');
+    setAiPlaySuccess('');
+    setAiPlayError('');
+    setAiPlaySources([]);
+    setEditingAppId(null);
+    setOriginalIconKey('');
+    setOriginalApkKey('');
+  };
+
+  const handleStartEditApp = (app: AppItem) => {
+    setFormError('');
+    setSuccessMsg('');
+    setManageError('');
+    setManageMessage('');
+    setConfirmDeleteId(null);
+    setEditingVideoId(null);
+    setEditingVideoInput('');
+
+    setEditingAppId(app.id);
+    setName(app.name || '');
+    const safeCat = APP_CATEGORIES.includes(app.category as Exclude<Category, 'All'>)
+      ? (app.category as Exclude<Category, 'All'>)
+      : 'AI';
+    setCategory(safeCat);
+    setVersion(app.version || '1.0.0');
+    setSize(app.size || '32 MB');
+    setDownloads(app.downloads || '1.0K');
+    setRating(String(app.rating || 4.8));
+    setIcon(app.icon || 'apps');
+    setIconImage(app.iconImage || '');
+    setIconStorageKey(app.iconStorageKey || '');
+    setOriginalIconKey(app.iconStorageKey || '');
+    setIconFileName(app.iconImage ? 'Current Icon' : '');
+    const matchedGradientIdx = GRADIENT_PRESETS.findIndex((p) => p.value === app.gradient);
+    setGradientIndex(matchedGradientIdx >= 0 ? matchedGradientIdx : 0);
+    setDownloadUrl(app.downloadUrl || '');
+    setApkStorageKey(app.apkStorageKey || '');
+    setOriginalApkKey(app.apkStorageKey || '');
+    setApkFileName(app.apkStorageKey ? 'Current APK File' : '');
+    setApkProgress(0);
+    setApkStage('');
+    setApkUploadMethod(null);
+    setApkUploadError('');
+    setLastApkFile(null);
+    setDescription(app.description || '');
+    setTutorialVideoInput(app.tutorialVideoUrl || '');
+    setPlayUrl('');
+    setAiPlayError('');
+    setAiPlaySuccess('');
+    setAiPlaySources([]);
+
+    setActiveTab('add');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleCancelEdit = () => {
+    resetFormFields();
+    setFormError('');
+    setSuccessMsg('');
+    setActiveTab('manage');
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError('');
@@ -299,9 +388,7 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
     }
 
     const parsedRating = Math.min(5, Math.max(1, parseFloat(rating) || 4.8));
-
-    setSubmitting(true);
-    const result = await onAddApp({
+    const appPayload: Omit<AppItem, 'id'> = {
       name: trimmedName.toUpperCase(),
       category,
       rating: Number(parsedRating.toFixed(1)),
@@ -319,33 +406,28 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
       downloadUrl: downloadUrl.trim() || undefined,
       apkStorageKey: apkStorageKey || undefined,
       tutorialVideoUrl: normalizedVideo || undefined,
-    });
+    };
+
+    setSubmitting(true);
+    const result = editingAppId
+      ? await onUpdateApp(editingAppId, appPayload)
+      : await onAddApp(appPayload);
     setSubmitting(false);
 
     if (!result.ok) {
-      setFormError(result.error || 'Failed to publish app.');
+      setFormError(
+        result.error || (editingAppId ? 'Failed to save app changes.' : 'Failed to publish app.')
+      );
       return;
     }
 
-    setSuccessMsg(`"${trimmedName.toUpperCase()}" has been published to ${category}!`);
-    setName('');
-    setDescription('');
-    setTutorialVideoInput('');
-    setDownloadUrl('');
-    setApkStorageKey('');
-    setApkFileName('');
-    setApkProgress(0);
-    setApkStage('');
-    setApkUploadMethod(null);
-    setApkUploadError('');
-    setLastApkFile(null);
-    setIconImage('');
-    setIconStorageKey('');
-    setIconFileName('');
-    setPlayUrl('');
-    setAiPlaySuccess('');
-    setAiPlayError('');
-    setAiPlaySources([]);
+    const wasEditing = Boolean(editingAppId);
+    resetFormFields();
+    setSuccessMsg(
+      wasEditing
+        ? `"${trimmedName.toUpperCase()}" has been updated!`
+        : `"${trimmedName.toUpperCase()}" has been published to ${category}!`
+    );
   };
 
   const handleFetchPlayStore = async () => {
@@ -458,7 +540,7 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
         return;
       }
 
-      if (iconStorageKey) {
+      if (iconStorageKey && iconStorageKey !== originalIconKey) {
         void onDeleteStorageObject(iconStorageKey);
       }
       setIconImage(uploaded.url);
@@ -499,7 +581,7 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
       return;
     }
 
-    if (apkStorageKey) {
+    if (apkStorageKey && apkStorageKey !== originalApkKey) {
       void onDeleteStorageObject(apkStorageKey);
     }
     setDownloadUrl(uploaded.url);
@@ -528,7 +610,7 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
     setApkUploadError('');
     setLastApkFile(null);
     setDownloadUrl('');
-    if (keyToDelete) {
+    if (keyToDelete && keyToDelete !== originalApkKey) {
       void onDeleteStorageObject(keyToDelete);
     }
   };
@@ -538,7 +620,7 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
     setIconImage('');
     setIconStorageKey('');
     setIconFileName('');
-    if (keyToDelete) {
+    if (keyToDelete && keyToDelete !== originalIconKey) {
       void onDeleteStorageObject(keyToDelete);
     }
   };
@@ -799,19 +881,31 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
         <div className="liquid-glass inline-flex flex-wrap p-1.5 rounded-2xl border border-white/10 self-start sm:self-auto gap-1">
           <button
             type="button"
-            onClick={() => setActiveTab('add')}
+            onClick={() => {
+              if (editingAppId) {
+                resetFormFields();
+                setFormError('');
+                setSuccessMsg('');
+              }
+              setActiveTab('add');
+            }}
             className={`px-3.5 md:px-5 py-2.5 rounded-xl text-[10px] md:text-xs font-black uppercase tracking-[0.15em] flex items-center gap-1.5 transition-all ${
               activeTab === 'add'
                 ? 'bg-white text-black shadow-lg'
                 : 'text-white/60 hover:text-white'
             }`}
           >
-            <span className="material-symbols-outlined text-base">add_circle</span>
-            Add App
+            <span className="material-symbols-outlined text-base">
+              {editingAppId ? 'edit' : 'add_circle'}
+            </span>
+            {editingAppId ? 'Edit App' : 'Add App'}
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('banners')}
+            onClick={() => {
+              if (editingAppId) resetFormFields();
+              setActiveTab('banners');
+            }}
             className={`px-3.5 md:px-5 py-2.5 rounded-xl text-[10px] md:text-xs font-black uppercase tracking-[0.15em] flex items-center gap-1.5 transition-all ${
               activeTab === 'banners'
                 ? 'bg-white text-black shadow-lg'
@@ -823,7 +917,10 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('manage')}
+            onClick={() => {
+              if (editingAppId) resetFormFields();
+              setActiveTab('manage');
+            }}
             className={`px-3.5 md:px-5 py-2.5 rounded-xl text-[10px] md:text-xs font-black uppercase tracking-[0.15em] flex items-center gap-1.5 transition-all ${
               activeTab === 'manage'
                 ? 'bg-white text-black shadow-lg'
@@ -843,17 +940,37 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
             onSubmit={handleSubmit}
             className="liquid-glass rounded-[2rem] p-6 md:p-10 border border-white/15 flex flex-col gap-6"
           >
-            <div className="flex items-center justify-between border-b border-white/5 pb-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/5 pb-4">
               <div>
                 <h3 className="text-sm md:text-lg font-black uppercase tracking-tight text-white">
-                  Publish New App
+                  {editingAppId ? 'Edit Existing App' : 'Publish New App'}
                 </h3>
                 <p className="text-[10px] md:text-xs text-white/40 font-medium">
-                  Fill in the app details below to add it directly to your marketplace.
+                  {editingAppId
+                    ? 'Update any details, download link, description, icon, or tutorial video below and tap Save Changes.'
+                    : 'Fill in the app details below to add it directly to your marketplace.'}
                 </p>
               </div>
-              <span className="material-symbols-outlined text-2xl text-ios-cyan">upload_file</span>
+              {editingAppId ? (
+                <button
+                  type="button"
+                  onClick={handleCancelEdit}
+                  className="px-3.5 py-2 rounded-xl bg-white/10 hover:bg-white/20 border border-white/15 text-[10px] font-black uppercase tracking-wider text-white/80 hover:text-white flex items-center gap-1.5 transition-all shrink-0"
+                >
+                  <span className="material-symbols-outlined text-sm">close</span>
+                  Cancel Edit
+                </button>
+              ) : (
+                <span className="material-symbols-outlined text-2xl text-ios-cyan">upload_file</span>
+              )}
             </div>
+
+            {editingAppId && (
+              <div className="rounded-xl bg-ios-cyan/10 border border-ios-cyan/35 px-4 py-2.5 text-xs font-bold text-ios-cyan flex items-center gap-2">
+                <span className="material-symbols-outlined text-base shrink-0">edit_square</span>
+                <span>Editing mode active for &ldquo;{name || 'App'}&rdquo;</span>
+              </div>
+            )}
 
             {formError && (
               <div className="rounded-xl bg-rose-500/15 border border-rose-500/40 px-4 py-3 text-xs font-bold text-rose-200 flex items-center gap-2">
@@ -1378,16 +1495,22 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
                 className="bg-white text-black font-black px-8 md:px-10 py-4 rounded-2xl text-[10px] md:text-xs uppercase tracking-[0.25em] hover:bg-ios-cyan hover:scale-[1.02] active:scale-95 transition-all shadow-[0_10px_30px_rgba(255,255,255,0.2)] flex items-center gap-2 disabled:opacity-60"
               >
                 <span className="material-symbols-outlined text-lg">
-                  {submitting ? 'hourglass_top' : 'publish'}
+                  {submitting ? 'hourglass_top' : editingAppId ? 'save' : 'publish'}
                 </span>
-                {submitting ? 'Publishing...' : 'Publish App'}
+                {submitting
+                  ? editingAppId
+                    ? 'Saving...'
+                    : 'Publishing...'
+                  : editingAppId
+                  ? 'Save Changes'
+                  : 'Publish App'}
               </button>
               <button
                 type="button"
-                onClick={() => setActiveTab('manage')}
+                onClick={editingAppId ? handleCancelEdit : () => setActiveTab('manage')}
                 className="liquid-glass px-6 py-4 rounded-2xl text-[10px] md:text-xs font-black uppercase tracking-[0.2em] text-white/70 hover:text-white border border-white/10 transition-all"
               >
-                Manage Existing Apps
+                {editingAppId ? 'Cancel Edit' : 'Manage Existing Apps'}
               </button>
             </div>
           </form>
@@ -1618,6 +1741,15 @@ const RecordAppPage: React.FC<RecordAppPageProps> = ({
                       </div>
 
                       <div className="flex flex-wrap items-center gap-2 self-end sm:self-center shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleStartEditApp(app)}
+                          className="px-3 py-2 rounded-xl bg-ios-cyan/15 hover:bg-ios-cyan/25 border border-ios-cyan/40 text-[10px] font-black uppercase tracking-wider text-ios-cyan flex items-center gap-1.5 transition-all"
+                        >
+                          <span className="material-symbols-outlined text-sm">edit</span>
+                          Edit
+                        </button>
+
                         <button
                           type="button"
                           onClick={() => {

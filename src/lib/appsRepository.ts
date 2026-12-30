@@ -245,6 +245,125 @@ export async function updateAppTutorialVideoInFirestore(
   }
 }
 
+export async function updateAppInFirestore(
+  id: string,
+  input: Omit<AppItem, 'id'>
+): Promise<Partial<AppItem>> {
+  assertVerifiedOwnerUid();
+
+  const category = VALID_CATEGORIES.has(input.category as Exclude<Category, 'All'>)
+    ? input.category
+    : 'AI';
+
+  const name = input.name.trim().slice(0, 100);
+  if (!name) {
+    throw new Error('App name is required.');
+  }
+
+  const rating = Math.min(5, Math.max(1, Number(input.rating) || 4.8));
+  const updateData: Record<string, unknown> = {
+    name: name.toUpperCase(),
+    category,
+    rating: Number(rating.toFixed(1)),
+    downloads: (input.downloads?.trim() || '1.0K').slice(0, 40),
+    icon: (input.icon?.trim() || 'apps').slice(0, 60),
+    gradient: (input.gradient?.trim() || 'from-blue-600 to-cyan-400').slice(0, 120),
+    iconColor: (input.iconColor?.trim() || 'text-white').slice(0, 80),
+    version: (input.version?.trim() || '1.0.0').slice(0, 40),
+    size: (input.size?.trim() || '32 MB').slice(0, 40),
+    description: (
+      input.description?.trim() ||
+      `${name} — curated ${category} protocol optimized for high-speed performance.`
+    ).slice(0, 1500),
+    updatedAt: serverTimestamp(),
+  };
+
+  const returnedPatch: Partial<AppItem> = {
+    name: updateData.name as string,
+    category,
+    rating: updateData.rating as number,
+    downloads: updateData.downloads as string,
+    icon: updateData.icon as string,
+    gradient: updateData.gradient as string,
+    iconColor: updateData.iconColor as string,
+    version: updateData.version as string,
+    size: updateData.size as string,
+    description: updateData.description as string,
+  };
+
+  const iconImage = input.iconImage?.trim();
+  if (iconImage) {
+    if (iconImage.length > 1000 || iconImage.includes('..') || !SAFE_ICON_URL_RE.test(iconImage)) {
+      throw new Error('Icon image URL must start with https:// or /uploads/');
+    }
+    updateData.iconImage = iconImage;
+    returnedPatch.iconImage = iconImage;
+  } else {
+    updateData.iconImage = deleteField();
+    returnedPatch.iconImage = undefined;
+  }
+
+  const iconStorageKey = input.iconStorageKey?.trim();
+  if (
+    iconStorageKey &&
+    iconStorageKey.length <= 200 &&
+    !iconStorageKey.includes('..') &&
+    SAFE_ICON_KEY_RE.test(iconStorageKey)
+  ) {
+    updateData.iconStorageKey = iconStorageKey;
+    returnedPatch.iconStorageKey = iconStorageKey;
+  } else {
+    updateData.iconStorageKey = deleteField();
+    returnedPatch.iconStorageKey = undefined;
+  }
+
+  const downloadUrl = input.downloadUrl?.trim();
+  if (downloadUrl) {
+    if (downloadUrl.length > 1000 || !SAFE_HTTP_URL_RE.test(downloadUrl)) {
+      throw new Error('Download link must start with https:// or http://');
+    }
+    updateData.downloadUrl = downloadUrl;
+    returnedPatch.downloadUrl = downloadUrl;
+  } else {
+    updateData.downloadUrl = deleteField();
+    returnedPatch.downloadUrl = undefined;
+  }
+
+  const apkStorageKey = input.apkStorageKey?.trim();
+  if (
+    apkStorageKey &&
+    apkStorageKey.length <= 200 &&
+    !apkStorageKey.includes('..') &&
+    SAFE_APK_KEY_RE.test(apkStorageKey)
+  ) {
+    updateData.apkStorageKey = apkStorageKey;
+    returnedPatch.apkStorageKey = apkStorageKey;
+  } else {
+    updateData.apkStorageKey = deleteField();
+    returnedPatch.apkStorageKey = undefined;
+  }
+
+  const rawTutorialVideo = input.tutorialVideoUrl?.trim();
+  if (rawTutorialVideo) {
+    const normalizedVideo = normalizeYouTubeEmbedUrl(rawTutorialVideo);
+    if (!normalizedVideo) {
+      throw new Error('Please paste a valid YouTube link or iframe embed code.');
+    }
+    updateData.tutorialVideoUrl = normalizedVideo;
+    returnedPatch.tutorialVideoUrl = normalizedVideo;
+  } else {
+    updateData.tutorialVideoUrl = deleteField();
+    returnedPatch.tutorialVideoUrl = undefined;
+  }
+
+  try {
+    await updateDoc(doc(db, 'apps', id), updateData);
+    return returnedPatch;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `apps/${id}`);
+  }
+}
+
 export async function checkMigrationStatus(): Promise<MigrationStatus> {
   try {
     const snap = await getDoc(doc(db, 'system_config', 'migration_meta'));

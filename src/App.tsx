@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { APPS } from './constants';
-import { Category, AppItem } from './types';
+import { Category, AppItem, AppView, ThemeMode } from './types';
 import { auth, googleProvider, OWNER_EMAIL } from './lib/firebase';
 import {
   checkMigrationStatus,
@@ -9,6 +9,7 @@ import {
   deleteAppFromFirestore,
   fetchAppsFromFirestore,
   migrateAppsToFirestore,
+  updateAppInFirestore,
   updateAppTutorialVideoInFirestore,
 } from './lib/appsRepository';
 import {
@@ -26,8 +27,15 @@ import Header from './components/Header';
 import RecordAppPage from './components/RecordAppPage';
 import OfflineIndicator from './components/OfflineIndicator';
 import SearchAndPromo from './components/SearchAndPromo';
+import CategoriesPage from './components/CategoriesPage';
+import SavedPage from './components/SavedPage';
+import SettingsPage from './components/SettingsPage';
+import PrivacyPolicyPage from './components/PrivacyPolicyPage';
+import AboutUsPage from './components/AboutUsPage';
 
 const APPS_PER_PAGE = 12;
+const THEME_STORAGE_KEY = 'naaji_theme_mode';
+const SAVED_APPS_STORAGE_KEY = 'naaji_saved_app_ids';
 
 function extractFriendlyError(err: unknown, fallback: string): string {
   if (!(err instanceof Error)) return fallback;
@@ -55,6 +63,25 @@ function App() {
   const [firestoreHasApps, setFirestoreHasApps] = useState(false);
   const [migrationCompleted, setMigrationCompleted] = useState(false);
   const [activeCategory, setActiveCategory] = useState<Category>('All');
+  const [activeView, setActiveView] = useState<AppView>('home');
+  const [themeMode, setThemeMode] = useState<ThemeMode>(() => {
+    try {
+      const stored = localStorage.getItem(THEME_STORAGE_KEY);
+      if (stored === 'light' || stored === 'dark' || stored === 'auto') return stored;
+    } catch {
+      // Ignore storage access errors
+    }
+    return 'dark';
+  });
+  const [savedAppIds, setSavedAppIds] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(SAVED_APPS_STORAGE_KEY);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.filter((id): id is string => typeof id === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
   const [searchQuery, setSearchQuery] = useState('');
   const [transparencyMode, setTransparencyMode] = useState(false);
   const [currentPage, setCurrentPage] = useState(1);
@@ -225,6 +252,55 @@ function App() {
     }
   }, [transparencyMode]);
 
+  // Apply Light / Dark / Auto theme mode to <html> class and theme-color meta tag
+  useEffect(() => {
+    const applyTheme = () => {
+      const prefersDark =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-color-scheme: dark)').matches;
+      const shouldUseDark = themeMode === 'dark' || (themeMode === 'auto' && prefersDark);
+      document.documentElement.classList.toggle('dark', shouldUseDark);
+      const themeMeta = document.querySelector('meta[name="theme-color"]');
+      if (themeMeta) {
+        themeMeta.setAttribute('content', shouldUseDark ? '#000511' : '#eef4ff');
+      }
+    };
+
+    applyTheme();
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, themeMode);
+    } catch {
+      // Ignore storage quota errors
+    }
+
+    if (themeMode !== 'auto' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => applyTheme();
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, [themeMode]);
+
+  // Persist bookmarked app IDs locally
+  useEffect(() => {
+    try {
+      localStorage.setItem(SAVED_APPS_STORAGE_KEY, JSON.stringify(savedAppIds));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [savedAppIds]);
+
+  const savedApps = useMemo(() => {
+    if (savedAppIds.length === 0) return [];
+    const savedSet = new Set(savedAppIds);
+    return apps.filter((app) => savedSet.has(app.id));
+  }, [apps, savedAppIds]);
+
+  const handleToggleSaveApp = useCallback((appId: string) => {
+    setSavedAppIds((prev) =>
+      prev.includes(appId) ? prev.filter((id) => id !== appId) : [appId, ...prev]
+    );
+  }, []);
+
   const handlePageChange = (page: number) => {
     if (page < 1 || page > totalPages) return;
     setCurrentPage(page);
@@ -246,12 +322,36 @@ function App() {
   const handleGoHome = () => {
     setSelectedApp(null);
     setIsRecordAppOpen(false);
+    setActiveCategory('All');
+    setActiveView('home');
     setSearchQuery('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleViewChange = (view: AppView) => {
+    setSelectedApp(null);
+    setIsRecordAppOpen(false);
+    if (view === 'home') {
+      setActiveCategory('All');
+      setSearchQuery('');
+    }
+    setActiveView(view);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleCategoryChange = (category: Category) => {
     setActiveCategory(category);
+    setActiveView('home');
+    setSelectedApp(null);
+    setIsRecordAppOpen(false);
+    setSearchQuery('');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSearchFromCategories = (query: string) => {
+    setActiveCategory('All');
+    setSearchQuery(query);
+    setActiveView('home');
     setSelectedApp(null);
     setIsRecordAppOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -662,6 +762,40 @@ function App() {
     }
   };
 
+  const handleUpdateApp = async (
+    id: string,
+    updatedApp: Omit<AppItem, 'id'>
+  ): Promise<{ ok: boolean; error?: string }> => {
+    if (!isCloudOwner) {
+      return {
+        ok: false,
+        error: 'Click "Verify Cloud" above to authenticate your owner Google account before editing apps.',
+      };
+    }
+    const previous = apps.find((item) => item.id === id);
+    try {
+      const patch = await updateAppInFirestore(id, updatedApp);
+      setApps((prev) =>
+        prev.map((item) => (item.id === id ? { ...item, ...patch } : item))
+      );
+      setSelectedApp((prev) =>
+        prev && prev.id === id ? { ...prev, ...patch } : prev
+      );
+      if (previous?.iconStorageKey && previous.iconStorageKey !== patch.iconStorageKey) {
+        await handleDeleteStorageObject(previous.iconStorageKey);
+      }
+      if (previous?.apkStorageKey && previous.apkStorageKey !== patch.apkStorageKey) {
+        await handleDeleteStorageObject(previous.apkStorageKey);
+      }
+      return { ok: true };
+    } catch (err) {
+      return {
+        ok: false,
+        error: extractFriendlyError(err, 'Failed to update app in Firestore.'),
+      };
+    }
+  };
+
   const handleUpdateAppVideo = async (
     id: string,
     rawVideoInput: string
@@ -831,8 +965,8 @@ function App() {
         onGoHome={handleGoHome}
       />
 
-      {/* Search Bar & Trending/Sponsored Promo Card Box (replaces old top category menu) */}
-      {!selectedApp && !isRecordAppOpen && (
+      {/* Search Bar & Trending/Sponsored Promo Card Box (Home view only) */}
+      {!selectedApp && !isRecordAppOpen && activeView === 'home' && (
         <div className="w-full relative z-30 pt-4 pb-6 md:pt-7 md:pb-10">
           <SearchAndPromo
             searchQuery={searchQuery}
@@ -850,7 +984,7 @@ function App() {
       )}
 
       {/* Main Layout Grid */}
-      <div className={`max-w-[1500px] mx-auto w-full px-4 lg:px-20 grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-8 md:gap-12 relative z-10 ${isRecordAppOpen ? 'pt-8 md:pt-12' : ''} pb-12 md:pb-20`}>
+      <div className={`max-w-[1500px] mx-auto w-full px-4 lg:px-20 grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-8 md:gap-12 relative z-10 ${isRecordAppOpen || activeView !== 'home' ? 'pt-6 md:pt-10' : ''} pb-12 md:pb-20`}>
         
         <main className="flex-1 min-w-0">
           {isRecordAppOpen ? (
@@ -874,6 +1008,7 @@ function App() {
               onUploadApk={handleUploadApk}
               onDeleteStorageObject={handleDeleteStorageObject}
               onDeleteApp={handleDeleteApp}
+              onUpdateApp={handleUpdateApp}
               onUpdateAppVideo={handleUpdateAppVideo}
               onAddBanner={handleAddBanner}
               onDeleteBanner={handleDeleteBanner}
@@ -889,14 +1024,55 @@ function App() {
               allApps={apps}
               onBack={() => setSelectedApp(null)} 
               onSelectApp={handleGetApp}
+              isSaved={savedAppIds.includes(selectedApp.id)}
+              savedAppIds={savedAppIds}
+              onToggleSave={handleToggleSaveApp}
+            />
+          ) : activeView === 'categories' ? (
+            <CategoriesPage
+              apps={apps}
+              onSelectCategory={handleCategoryChange}
+              onSearchSubmit={handleSearchFromCategories}
+            />
+          ) : activeView === 'saved' ? (
+            <SavedPage
+              savedApps={savedApps}
+              onGetApp={handleGetApp}
+              onToggleSave={handleToggleSaveApp}
+              onBrowseCategories={() => handleViewChange('categories')}
+            />
+          ) : activeView === 'settings' ? (
+            <SettingsPage
+              themeMode={themeMode}
+              onThemeChange={setThemeMode}
+              onOpenPrivacy={() => handleViewChange('privacy')}
+              onOpenAbout={() => handleViewChange('about')}
+            />
+          ) : activeView === 'privacy' ? (
+            <PrivacyPolicyPage onBack={() => handleViewChange('settings')} />
+          ) : activeView === 'about' ? (
+            <AboutUsPage
+              totalApps={apps.length}
+              onBack={() => handleViewChange('settings')}
+              onSelectCategory={handleCategoryChange}
             />
           ) : (
             <>
               {/* Content Header */}
-              <div className="mb-8 md:mb-14 flex flex-col gap-3 border-b border-white/5 pb-6">
+              <div className="mb-8 md:mb-14 flex flex-col gap-3 border-b border-slate-900/10 dark:border-white/5 pb-6">
+                {activeCategory !== 'All' && (
+                  <button
+                    type="button"
+                    onClick={() => handleViewChange('categories')}
+                    className="self-start inline-flex items-center gap-1.5 text-xs font-bold text-slate-600 dark:text-white/50 hover:text-slate-900 dark:hover:text-white transition-colors"
+                  >
+                    <span className="material-symbols-outlined text-base">arrow_back</span>
+                    All Categories
+                  </button>
+                )}
                 <div className="flex items-center gap-3">
-                  <div className="h-6 md:h-10 w-1 bg-ios-cyan rounded-full"></div>
-                  <h3 className="text-2xl md:text-5xl lg:text-6xl font-black text-white tracking-tighter uppercase leading-none text-glow break-words">
+                  <div className="h-6 md:h-10 w-1 bg-[#0055ff] dark:bg-ios-cyan rounded-full"></div>
+                  <h3 className="text-2xl md:text-5xl lg:text-6xl font-black text-slate-900 dark:text-white tracking-tighter uppercase leading-none text-glow break-words">
                     {searchQuery.trim()
                       ? `SEARCH: ${searchQuery.trim()}`
                       : activeCategory === 'All'
@@ -904,7 +1080,7 @@ function App() {
                       : activeCategory}
                   </h3>
                 </div>
-                <p className="text-white/30 text-[9px] md:text-[10px] uppercase font-bold tracking-[0.2em] ml-4">
+                <p className="text-slate-500 dark:text-white/30 text-[9px] md:text-[10px] uppercase font-bold tracking-[0.2em] ml-4 tabular-nums">
                   RESOURCES: {filteredApps.length} Optimized Nodes Found
                 </p>
               </div>
@@ -919,6 +1095,8 @@ function App() {
                           app={app} 
                           index={index} 
                           onGet={handleGetApp}
+                          isSaved={savedAppIds.includes(app.id)}
+                          onToggleSave={handleToggleSaveApp}
                         />
                         {/* Native Ad Slot */}
                         {index === 3 && <AdBanner type="in-grid" />}
@@ -932,20 +1110,20 @@ function App() {
                       <button 
                         disabled={currentPage === 1}
                         onClick={() => handlePageChange(currentPage - 1)}
-                        className="liquid-glass size-10 md:size-12 rounded-xl flex items-center justify-center disabled:opacity-20 hover:bg-white/10 transition-all active:scale-90"
+                        className="liquid-glass size-10 md:size-12 rounded-xl flex items-center justify-center text-slate-900 dark:text-white disabled:opacity-20 hover:bg-slate-900/5 dark:hover:bg-white/10 transition-all active:scale-90"
                       >
                         <span className="material-symbols-outlined text-lg">chevron_left</span>
                       </button>
                       
-                      <div className="liquid-glass flex items-center gap-1 p-1 rounded-xl border border-white/5">
+                      <div className="liquid-glass flex items-center gap-1 p-1 rounded-xl border border-slate-900/10 dark:border-white/5">
                         {Array.from({ length: totalPages }, (_, i) => i + 1).map((page) => (
                           <button
                             key={page}
                             onClick={() => handlePageChange(page)}
-                            className={`h-8 min-w-[32px] md:min-w-[40px] px-2 rounded-lg text-[9px] md:text-[11px] font-black uppercase transition-all duration-300 ${
+                            className={`h-8 min-w-[32px] md:min-w-[40px] px-2 rounded-lg text-[9px] md:text-[11px] font-black uppercase transition-all duration-300 tabular-nums ${
                               currentPage === page 
-                                ? 'bg-white text-black shadow-md' 
-                                : 'text-white/30 hover:text-white hover:bg-white/5'
+                                ? 'bg-slate-900 text-white dark:bg-white dark:text-black shadow-md' 
+                                : 'text-slate-600 dark:text-white/30 hover:text-slate-900 dark:hover:text-white hover:bg-slate-900/5 dark:hover:bg-white/5'
                             }`}
                           >
                             {page}
@@ -956,7 +1134,7 @@ function App() {
                       <button 
                         disabled={currentPage === totalPages}
                         onClick={() => handlePageChange(currentPage + 1)}
-                        className="liquid-glass size-10 md:size-12 rounded-xl flex items-center justify-center disabled:opacity-20 hover:bg-white/10 transition-all active:scale-90"
+                        className="liquid-glass size-10 md:size-12 rounded-xl flex items-center justify-center text-slate-900 dark:text-white disabled:opacity-20 hover:bg-slate-900/5 dark:hover:bg-white/10 transition-all active:scale-90"
                       >
                         <span className="material-symbols-outlined text-lg">chevron_right</span>
                       </button>
@@ -964,7 +1142,7 @@ function App() {
                   )}
                 </>
               ) : (
-                <div className="py-40 flex flex-col items-center gap-4 text-center opacity-20">
+                <div className="py-40 flex flex-col items-center gap-4 text-center opacity-40 dark:opacity-20 text-slate-900 dark:text-white">
                    <span className="material-symbols-outlined text-6xl md:text-8xl">search_off</span>
                    <p className="text-sm md:text-xl font-black uppercase tracking-[0.4em]">NO PROTOCOLS IN RANGE</p>
                 </div>
@@ -993,10 +1171,11 @@ function App() {
       {/* Mobile Sticky Bottom Adaptive AdMob Banner above bottom navigation */}
       {!isRecordAppOpen && <AdBanner type="mobile-anchor" placement="mobile-anchor" />}
 
-      {/* Fixed Bottom App Categories Navigation */}
+      {/* Fixed Bottom Main Navigation */}
       <Navbar
-        activeCategory={activeCategory}
-        onCategoryChange={handleCategoryChange}
+        activeView={activeView}
+        onViewChange={handleViewChange}
+        savedCount={savedApps.length}
       />
 
       <OfflineIndicator />

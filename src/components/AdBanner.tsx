@@ -63,7 +63,7 @@ const AdBanner: React.FC<AdBannerProps> = ({ type, placement, className = '' }) 
   const renderLiveAdUnit = (extraClass = '') => (
     <ins
       className={`adsbygoogle block w-full ${extraClass}`}
-      style={{ display: 'block' }}
+      style={{ display: 'block', background: 'transparent' }}
       data-ad-client={ADS_CONFIG.adsenseClientId}
       data-ad-slot={slotId}
       data-ad-format={adFormat}
@@ -81,20 +81,21 @@ const AdBanner: React.FC<AdBannerProps> = ({ type, placement, className = '' }) 
         data-admob-app-id={ADS_CONFIG.admobAppId || undefined}
       >
         <div className="ad-wrapper">
-          <span className="ad-label text-white/35 font-bold select-none">
-            Advertisement
-          </span>
+          <div className="w-full flex items-center justify-between px-3 shrink-0">
+            <span className="ad-label text-white/35 font-bold select-none">
+              Advertisement
+            </span>
+            <button
+              type="button"
+              onClick={() => setDismissed(true)}
+              aria-label="Hide banner ad"
+              className="size-[18px] rounded-md bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white/70 hover:text-white transition-colors shrink-0"
+            >
+              <span className="material-symbols-outlined text-[12px] leading-none">close</span>
+            </button>
+          </div>
 
-          <button
-            type="button"
-            onClick={() => setDismissed(true)}
-            aria-label="Hide banner ad"
-            className="absolute top-0 right-2 z-20 size-[18px] rounded-md bg-white/10 hover:bg-white/20 border border-white/15 flex items-center justify-center text-white/65 hover:text-white transition-colors"
-          >
-            <span className="material-symbols-outlined text-[12px] leading-none">close</span>
-          </button>
-
-          <div className="ad-box flex items-center justify-center">
+          <div className="ad-box liquid-glass flex items-center justify-center">
             {isLive ? (
               <ins
                 className="adsbygoogle block w-full"
@@ -190,7 +191,7 @@ const AdBanner: React.FC<AdBannerProps> = ({ type, placement, className = '' }) 
         data-admob-app-id={ADS_CONFIG.admobAppId || undefined}
       >
         {label}
-        <div className="w-full min-h-[200px] md:min-h-[250px] liquid-glass rounded-[2rem] flex flex-col items-center justify-center gap-2 text-white/15 text-[10px] font-bold tracking-[0.2em] uppercase border border-white/10 relative overflow-hidden px-6 text-center">
+        <div className={`w-full min-h-[200px] md:min-h-[250px] liquid-glass rounded-[2rem] flex flex-col items-center justify-center gap-2 text-white/15 text-[10px] font-bold tracking-[0.2em] uppercase border border-white/10 relative overflow-hidden text-center ${isLive ? '' : 'px-6'}`}>
           {isLive ? (
             renderLiveAdUnit('min-h-[200px] md:min-h-[250px]')
           ) : (

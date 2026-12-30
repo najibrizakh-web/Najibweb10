@@ -12,9 +12,20 @@ interface DownloadPageProps {
   allApps?: AppItem[];
   onBack: () => void;
   onSelectApp: (app: AppItem) => void;
+  isSaved?: boolean;
+  savedAppIds?: string[];
+  onToggleSave?: (appId: string) => void;
 }
 
-const DownloadPage: React.FC<DownloadPageProps> = ({ app, allApps, onBack, onSelectApp }) => {
+const DownloadPage: React.FC<DownloadPageProps> = ({
+  app,
+  allApps,
+  onBack,
+  onSelectApp,
+  isSaved = false,
+  savedAppIds = [],
+  onToggleSave,
+}) => {
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState(0);
   const [timeLeft, setTimeLeft] = useState(0);
@@ -146,12 +157,34 @@ const DownloadPage: React.FC<DownloadPageProps> = ({ app, allApps, onBack, onSel
             </div>
 
             {!downloading ? (
-              <button 
-                onClick={startDownload}
-                className="w-full lg:w-fit bg-white text-black font-black px-12 md:px-16 py-4 md:py-6 rounded-2xl md:rounded-3xl text-[10px] md:text-xs uppercase tracking-[0.3em] md:tracking-[0.4em] hover:scale-[1.03] active:scale-95 transition-all shadow-[0_15px_40px_-10px_rgba(255,255,255,0.3)]"
-              >
-                INSTALL PROTOCOL
-              </button>
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full lg:w-fit">
+                <button 
+                  onClick={startDownload}
+                  className="w-full sm:w-fit bg-white text-black font-black px-12 md:px-16 py-4 md:py-6 rounded-2xl md:rounded-3xl text-[10px] md:text-xs uppercase tracking-[0.3em] md:tracking-[0.4em] hover:scale-[1.03] active:scale-95 transition-all shadow-[0_15px_40px_-10px_rgba(255,255,255,0.3)]"
+                >
+                  INSTALL PROTOCOL
+                </button>
+                {onToggleSave && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleSave(app.id)}
+                    aria-pressed={isSaved}
+                    className={`inline-flex items-center justify-center gap-2 px-6 py-4 md:py-6 rounded-2xl md:rounded-3xl text-[10px] md:text-xs font-black uppercase tracking-[0.2em] border transition-all active:scale-95 ${
+                      isSaved
+                        ? 'bg-ios-cyan/20 text-ios-cyan border-ios-cyan/45'
+                        : 'bg-white/5 text-white/80 hover:text-white border-white/15 hover:bg-white/10'
+                    }`}
+                  >
+                    <span
+                      className="material-symbols-outlined text-lg"
+                      style={isSaved ? { fontVariationSettings: "'FILL' 1, 'wght' 600" } : undefined}
+                    >
+                      bookmark
+                    </span>
+                    {isSaved ? 'Saved' : 'Save'}
+                  </button>
+                )}
+              </div>
             ) : (
               <div className="w-full flex flex-col gap-3 md:gap-4">
                 <div className="flex justify-between items-end text-[8px] md:text-[10px] font-black text-white/50 uppercase tracking-[0.2em] md:tracking-[0.3em] mb-1">
@@ -310,6 +343,8 @@ const DownloadPage: React.FC<DownloadPageProps> = ({ app, allApps, onBack, onSel
                 app={relatedApp} 
                 index={index} 
                 onGet={onSelectApp}
+                isSaved={savedAppIds.includes(relatedApp.id)}
+                onToggleSave={onToggleSave}
               />
             ))}
           </div>

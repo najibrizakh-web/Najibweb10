@@ -1,5 +1,9 @@
 export type Category = 'All' | 'AI' | 'Security' | 'Gaming' | 'Earning' | 'Iconic';
 
+export type AppView = 'home' | 'categories' | 'saved' | 'settings' | 'privacy' | 'about';
+
+export type ThemeMode = 'light' | 'dark' | 'auto';
+
 export interface AppItem {
   id: string;
   name: string;
